@@ -36,7 +36,7 @@ export default class Player {
     this.playerContainer = playerContainer
     this.playerElement = playerElement
 
-    SmartLib.getInstance().init('', '', '*')
+    SmartLib.getInstance().init('', '', '')
 
     this.loadPlayer()
   }
@@ -44,6 +44,12 @@ export default class Player {
   public async load(url: string) {
 
     await this.stop()
+
+    // Split the URL into base URL + query params, so that query params
+    // can be passed via setAdParameter() instead of being embedded in the URL
+    const parsedUrl = new URL(url)
+    const queryParams = new URLSearchParams(parsedUrl.search)
+    const baseUrl = parsedUrl.origin + parsedUrl.pathname
 
     // Create SmartLib session
     this.smartlibSession = SmartLib.getInstance().createStreamingSession()
@@ -59,7 +65,13 @@ export default class Player {
     // Attach bpkSimidController to the session
     this.smartlibSession.attachSimidController(this.bpkSimidController)
 
-    const result = await this.smartlibSession.getURL(url)
+    // Set ad parameters from the original URL's query params (must be done before getURL)
+    queryParams.forEach((value, name) => {
+      console.log(`[Player] setAdParameter: ${name}=${value}`)
+      this.smartlibSession.setAdParameter(name, value)
+    })
+
+    const result = await this.smartlibSession.getURL(baseUrl)
 
     const playUrl = result.url || url
     const source: any = playUrl.includes('.m3u8') ? { hls: playUrl } : { dash: playUrl }
