@@ -4,6 +4,7 @@ import '@broadpeak/smartlib-ad'
 import '@broadpeak/smartlib-analytics'
 import '@broadpeak/smartlib-bitmovin'
 import { GenericSimidControllerApi } from '@broadpeak/smartlib-simid'
+import Caption from './Caption'
 import SimidController from './SimidController'
 
 declare const bitmovin: any
@@ -34,6 +35,9 @@ export default class Player {
   private pauseAdIndex = 0
   private rotationTimer?: number
   private rotating = false
+  private caption: Caption
+  private firstPauseAdShown = false
+  private pausePressCaptionShown = false
   private pauseAdBackdrop: HTMLElement | null
   private rotationToken = 0
   private trackedAdIds: Set<string> = new Set<string>()
@@ -48,6 +52,7 @@ export default class Player {
     this.playerContainer = playerContainer
     this.playerElement = playerElement
     this.pauseAdBackdrop = playerContainer.querySelector('#pause-ad-backdrop') as HTMLElement | null
+    this.caption = new Caption(playerContainer)
     this.playerContainer.style.setProperty('--simid-fade-ms', `${PAUSE_AD_FADE_MS}ms`)
 
     SmartLib.getInstance().init('', '', '')
@@ -204,6 +209,7 @@ export default class Player {
             this.activePauseAdBreak = adBreakData
             this.pauseAds = adBreakData.ads || []
             this.pauseAdIndex = 0
+            this.firstPauseAdShown = false
           }
         },
         onPrepareAd: (adData: any, adBreakData: any) => {
@@ -279,6 +285,8 @@ export default class Player {
     }
 
     // trigger trackers (explicitly, AD_TRACKERS_NON_LINEAR_AUTO_SEND is off), once per ad
+    if (show && this.activePauseAdBreak) this.announcePauseAd(adId)
+
     if (show && !this.trackedAdIds.has(adId)) {
       this.trackedAdIds.add(adId)
       console.log(`[Player] Send impression + creativeView for ad ${adId}`)
@@ -373,6 +381,10 @@ export default class Player {
 
   private onVideoPaused(): void {
     console.log('[Player] Video paused')
+    if (this.smartlibSession) {
+      this.caption.show('User presses pause')
+      this.pausePressCaptionShown = true
+    }
     this.paused = true
     window.clearTimeout(this.pauseAdTimer)
     this.pauseAdTimer = window.setTimeout(() => {
@@ -396,6 +408,14 @@ export default class Player {
   private endPauseAd(): void {
     console.log('[Player] Hide pause ad')
     this.rotationToken++
+    if (this.activePauseAdBreak) {
+      this.caption.show('User resumes playback, the rotation stops', 5000)
+      this.pausePressCaptionShown = false
+    } else if (this.pausePressCaptionShown) {
+      // resumed before any ad was shown
+      this.caption.hide()
+      this.pausePressCaptionShown = false
+    }
     this.stopRotationTimer()
     this.showBackdrop(false)
     if (this.activePauseAdBreak) {
@@ -426,6 +446,19 @@ export default class Player {
     }
     console.log(`[Player] Begin pause ad break ${newBreak.id} with ${newBreak.ads.length} ads`)
     this.smartlibSession.beginOutOfBandAdBreak(newBreak.id)
+  }
+
+  private announcePauseAd(adId: string): void {
+    const index = this.pauseAds.findIndex(a => a.adId === adId)
+    if (index < 0) return
+    this.pausePressCaptionShown = false
+    if (!this.firstPauseAdShown) {
+      this.firstPauseAdShown = true
+      const n = this.pauseAds.length
+      this.caption.show(n > 1 ? `Ad server returns ${n} ads, rotation starts` : 'Ad server returns 1 ad')
+    } else {
+      this.caption.show(`Ad #${index + 1}`)
+    }
   }
 
   private showBackdrop(show: boolean): void {
