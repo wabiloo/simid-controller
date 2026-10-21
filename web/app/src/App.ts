@@ -2,6 +2,13 @@ import Player from './Player'
 
 const DEFAULT_STREAM_URL = 'https://dcv5s0ei7csoc.cloudfront.net/2ab56412b1163ee1f2c20f39d03e6ede/AVOD/Meridian_1920x1080_30fps_SDR/conditioned/stream.mpd?ooba-tag=multi-pause'
 
+// Accepts hh:mm:ss, mm:ss or a number of seconds; returns seconds
+function parseTimecode(value: string | null): number | undefined {
+  if (!value) return undefined
+  const seconds = value.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+  return isFinite(seconds) && seconds > 0 ? seconds : undefined
+}
+
 export default class App {
 
   private playerContainer: HTMLElement
@@ -21,18 +28,19 @@ export default class App {
   }
 
   public async init() {
-    const urlParam = (new URL(window.location.href)).searchParams.get('url')
-    const url = urlParam || DEFAULT_STREAM_URL
+    const params = (new URL(window.location.href)).searchParams
+    const url = params.get('url') || DEFAULT_STREAM_URL
+    const startOffset = parseTimecode(params.get('start'))
 
-    setTimeout(() => this.loadStream(url), 2000)
+    setTimeout(() => this.loadStream(url, startOffset), 2000)
   }
 
   public async reset() {
     await this.stopStream()
   }
 
-  private async loadStream(url: string) {
-    await this.player.load(url)
+  private async loadStream(url: string, startOffset?: number) {
+    await this.player.load(url, startOffset)
   }
 
   private async stopStream() {

@@ -60,7 +60,7 @@ export default class Player {
     this.loadPlayer()
   }
 
-  public async load(url: string) {
+  public async load(url: string, startOffset?: number) {
 
     await this.stop()
 
@@ -94,6 +94,9 @@ export default class Player {
 
     const playUrl = result.url || url
     const source: any = playUrl.includes('.m3u8') ? { hls: playUrl } : { dash: playUrl }
+    if (startOffset) {
+      source.options = { startOffset }
+    }
 
     await this.player.load(source)
     this.player.play()
@@ -409,7 +412,7 @@ export default class Player {
     console.log('[Player] Hide pause ad')
     this.rotationToken++
     if (this.activePauseAdBreak) {
-      this.caption.show('User resumes playback, the rotation stops')
+      this.caption.show('User resumes playback, the carousel stops', 5000)
       this.pausePressCaptionShown = false
     } else if (this.pausePressCaptionShown) {
       // resumed before any ad was shown
@@ -456,7 +459,7 @@ export default class Player {
     this.pausePressCaptionShown = false
     if (!this.firstPauseAdShown) {
       this.firstPauseAdShown = true
-      this.caption.show(n > 1 ? `${counter} · Ad server returns ${n} ads, rotation starts` : `${counter} · Ad server returns 1 ad`)
+      this.caption.show(n > 1 ? `${counter} · Ad server returns ${n} ads, carousel starts` : `${counter} · Ad server returns 1 ad`)
     } else if (index === 0) {
       this.caption.show(`${counter} · Back to start of carousel`)
     } else {
