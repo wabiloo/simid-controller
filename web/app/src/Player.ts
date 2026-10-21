@@ -8,6 +8,8 @@ import SimidController from './SimidController'
 
 declare const bitmovin: any
 
+const PAUSE_AD_ROTATION_MS = 10000
+
 export default class Player {
 
   private playerContainer: HTMLElement
@@ -24,12 +26,21 @@ export default class Player {
   private activePauseAdBreak?: any /* AdBreakData */
   private activePauseAdId?: string
   private pauseAdTimer?: number
+  private paused = false
+
+  // Pause ad rotation
+  private pauseAds: any[] = []
+  private pauseAdIndex = 0
+  private rotationTimer?: number
+  private rotating = false
+  private trackedAdIds: Set<string> = new Set<string>()
+  private handledBreakIds: Set<string> = new Set<string>()
 
   private adTypeCat: string = 'aspect-full'
 
   private contentMetadata: Record<string, string> = {
     contentPosterUrl: 'https://io-fsly.cdn.rmcplus.fr/imagescaler002/rmcbfm/production/assets/1020933732470_9C860Fb/posters/e6bc41a1067de0b06d41cdaa066cc0d8/e6bc41a1067de0b06d41cdaa066cc0d8.jpg',
-    contentTitle: 'Les reines du volant, saison 2 épisode 2'
+    contentTitle: 'Meridian'
   }
 
   constructor(playerContainer: HTMLElement, playerElement: HTMLElement) {
@@ -181,8 +192,9 @@ export default class Player {
         console.log('[Player] onAdData:', adData)
       },
 
-      onOutOfBandAdData: (adData: any) => {
-        console.log('[Player] onOutOfBandAdData:', adData)
+      onOutOfBandAdData: (adBreaks: any[]) => {
+        console.log('[Player] onOutOfBandAdData:', adBreaks)
+        this.onPauseAdBreaksReceived(adBreaks)
       }
     })
   }
@@ -196,16 +208,18 @@ export default class Player {
         onAdBreakBegin: (adBreakData: any) => {
           console.log('[Player] onAdBreakBegin:', adBreakData)
 
-          // Keep track of the active pause ad break
-          if (adBreakData.ooba && adBreakData.ooba.name === 'pause') {
+          if (this.isPauseAdBreak(adBreakData)) {
             console.log('[Player] Pause ad break detected')
             this.activePauseAdBreak = adBreakData
-            this.activePauseAdId = adBreakData.ads[0]?.adId
+            this.pauseAds = adBreakData.ads || []
+            this.pauseAdIndex = 0
           }
         },
         onPrepareAd: (adData: any, adBreakData: any) => {
           console.log('[Player] onPrepareAd:', adData)
           this.adDatas.set(adData.adId, adData)
+          // SmartLib prepares/begins all ads of a pause break at once: creatives are loaded one at a time by the rotation
+          if (this.isPauseAdBreak(adBreakData)) return
           if (adData.nonLinearIframeResources && adData.nonLinearIframeResources.length) {
             const iframeResource = adData.nonLinearIframeResources[0]
             const adParameters = this.injectContentMetadata(iframeResource.parameters)
@@ -215,6 +229,10 @@ export default class Player {
         },
         onAdBegin: (adData: any, adBreakData: any) => {
           console.log('[Player] onAdBegin:', adData)
+          if (this.isPauseAdBreak(adBreakData)) {
+            if (adData.adId === this.pauseAds[0]?.adId) this.startRotation()
+            return
+          }
           const simidController = this.simidControllers.get(adData.adId)
           if (simidController) {
             simidController.start()
@@ -225,6 +243,7 @@ export default class Player {
         },
         onAdEnd: (adData: any, adBreakData: any) => {
           console.log('[Player] onAdEnd:', adData)
+          this.trackedAdIds.delete(adData.adId)
           const simidController = this.simidControllers.get(adData.adId)
           if (simidController) {
             simidController.reset()
@@ -261,8 +280,10 @@ export default class Player {
     }
     simidIframe.style.display = show ? 'block' : 'none'
 
-    // trigger trackers
-    if (show) {
+    // trigger trackers (explicitly, AD_TRACKERS_NON_LINEAR_AUTO_SEND is off), once per ad
+    if (show && !this.trackedAdIds.has(adId)) {
+      this.trackedAdIds.add(adId)
+      console.log(`[Player] Send impression + creativeView for ad ${adId}`)
       this.smartlibSession?.sendTracker('impression', adId)
       this.smartlibSession?.sendTracker('creativeView', adId)
     }
@@ -302,6 +323,7 @@ export default class Player {
   private playMedia(): boolean {
     console.log('[Player] Play media')
 
+    if (this.rotating) return true
     this.endPauseAd()
 
     this.player.play()
@@ -316,6 +338,11 @@ export default class Player {
   private completeAd(adId: string, skipped: boolean) {
     console.log('[Player] Complete ad, skipped:', skipped)
     const adData = this.adDatas.get(adId)
+    if (skipped && this.activePauseAdBreak) {
+      // Pause ad dismissed without resuming: stop rotating, keep the player paused
+      this.stopRotationTimer()
+      return
+    }
     if (skipped && adData) {
       this.skipCurrentAd(adData)
     }
@@ -347,17 +374,21 @@ export default class Player {
 
   private onVideoPaused(): void {
     console.log('[Player] Video paused')
+    this.paused = true
+    window.clearTimeout(this.pauseAdTimer)
     this.pauseAdTimer = window.setTimeout(() => {
       this.pauseAdTimer = undefined
       if (this.smartlibSession) {
         console.log('[Player] Request pause ads')
-        this.smartlibSession.requestOutOfBandAds('pause', 0, true, { cat: this.adTypeCat })
+        // autoBegin=false: the app begins the break once the ads are received, then rotates them
+        this.smartlibSession.requestOutOfBandAds('pause', 0, false, { cat: this.adTypeCat })
       }
     }, 2000)
   }
 
   private onVideoPlay(): void {
     console.log('[Player] Video play event')
+    this.paused = false
     window.clearTimeout(this.pauseAdTimer)
     this.pauseAdTimer = undefined
     this.endPauseAd()
@@ -365,11 +396,77 @@ export default class Player {
 
   private endPauseAd(): void {
     console.log('[Player] Hide pause ad')
+    this.stopRotationTimer()
     if (this.activePauseAdBreak) {
       console.log('[Player] Pause ad break found, removing it')
-      this.smartlibSession?.endOutOfBandAdBreak(this.activePauseAdBreak.id)
+      const breakId = this.activePauseAdBreak.id
       this.activePauseAdBreak = undefined
       this.activePauseAdId = undefined
+      this.pauseAds = []
+      this.smartlibSession?.endOutOfBandAdBreak(breakId)
     }
+  }
+
+  private isPauseAdBreak(adBreakData: any): boolean {
+    return adBreakData?.ooba?.name === 'pause'
+  }
+
+  private onPauseAdBreaksReceived(adBreaks: any[]): void {
+    const newBreak = (adBreaks || []).find(b =>
+      this.isPauseAdBreak(b) && b.ads?.length && !this.handledBreakIds.has(b.id))
+    if (!newBreak) {
+      console.log('[Player] No new pause ad break received')
+      return
+    }
+    this.handledBreakIds.add(newBreak.id)
+    if (!this.paused) {
+      console.log('[Player] Pause ads received but playback already resumed, ignoring')
+      return
+    }
+    console.log(`[Player] Begin pause ad break ${newBreak.id} with ${newBreak.ads.length} ads`)
+    this.smartlibSession.beginOutOfBandAdBreak(newBreak.id)
+  }
+
+  private startRotation(): void {
+    this.stopRotationTimer()
+    this.pauseAdIndex = 0
+    this.showPauseAd(0)
+    if (this.pauseAds.length > 1) {
+      this.rotationTimer = window.setInterval(() => this.rotatePauseAd(), PAUSE_AD_ROTATION_MS)
+    }
+  }
+
+  private stopRotationTimer(): void {
+    window.clearInterval(this.rotationTimer)
+    this.rotationTimer = undefined
+  }
+
+  private rotatePauseAd(): void {
+    if (!this.activePauseAdBreak || this.pauseAds.length < 2) return
+    this.pauseAdIndex = (this.pauseAdIndex + 1) % this.pauseAds.length
+    console.log(`[Player] Rotate to pause ad #${this.pauseAdIndex}`)
+    this.showPauseAd(this.pauseAdIndex)
+  }
+
+  private showPauseAd(index: number): void {
+    // Remove the creative currently displayed. Resetting a SIMID controller asks the player to resume
+    // playback, which must be ignored here since the pause is still ongoing.
+    this.rotating = true
+    try {
+      this.simidControllers.forEach(controller => controller.reset())
+      this.simidControllers.clear()
+    } finally {
+      this.rotating = false
+    }
+
+    const adData = this.pauseAds[index]
+    const iframeResource = adData?.nonLinearIframeResources?.[0]
+    if (!iframeResource) {
+      console.warn('[Player] Pause ad has no SIMID resource:', adData)
+      return
+    }
+    this.activePauseAdId = adData.adId
+    const adParameters = this.injectContentMetadata(iframeResource.parameters)
+    this.loadSimid(adData.adId, iframeResource.url, adParameters, adData.clickURL, 0, true)
   }
 }
