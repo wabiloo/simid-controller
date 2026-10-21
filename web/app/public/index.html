@@ -180,6 +180,16 @@
       color: #cde0f0;
     }
 
+    /* Fade between pause ads: the player toggles the .simid-visible class */
+    iframe.simid-fade {
+      opacity: 0;
+      transition: opacity var(--simid-fade-ms, 300ms) ease-in-out;
+    }
+
+    iframe.simid-fade.simid-visible {
+      opacity: 1;
+    }
+
     #metadata-overlay {
       position: fixed;
       top: 0;

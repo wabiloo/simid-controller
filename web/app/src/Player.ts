@@ -9,6 +9,7 @@ import SimidController from './SimidController'
 declare const bitmovin: any
 
 const PAUSE_AD_ROTATION_MS = 10000
+const PAUSE_AD_FADE_MS = 300
 
 export default class Player {
 
@@ -33,6 +34,7 @@ export default class Player {
   private pauseAdIndex = 0
   private rotationTimer?: number
   private rotating = false
+  private rotationToken = 0
   private trackedAdIds: Set<string> = new Set<string>()
   private handledBreakIds: Set<string> = new Set<string>()
 
@@ -44,6 +46,7 @@ export default class Player {
   constructor(playerContainer: HTMLElement, playerElement: HTMLElement) {
     this.playerContainer = playerContainer
     this.playerElement = playerElement
+    this.playerContainer.style.setProperty('--simid-fade-ms', `${PAUSE_AD_FADE_MS}ms`)
 
     SmartLib.getInstance().init('', '', '')
 
@@ -258,6 +261,7 @@ export default class Player {
   }
 
   private addSimidIframe(adId: string, iframe: HTMLIFrameElement): boolean {
+    if (this.activePauseAdBreak) iframe.classList.add('simid-fade')
     this.playerContainer.appendChild(iframe)
     this.simidIframes.set(adId, iframe)
     return true
@@ -273,6 +277,12 @@ export default class Player {
       simidIframe.style.zIndex = '20'
     }
     simidIframe.style.display = show ? 'block' : 'none'
+    if (show) {
+      void simidIframe.offsetWidth // commit display:block so that the opacity transition runs
+      simidIframe.classList.add('simid-visible')
+    } else {
+      simidIframe.classList.remove('simid-visible')
+    }
 
     // trigger trackers (explicitly, AD_TRACKERS_NON_LINEAR_AUTO_SEND is off), once per ad
     if (show && !this.trackedAdIds.has(adId)) {
@@ -390,6 +400,7 @@ export default class Player {
 
   private endPauseAd(): void {
     console.log('[Player] Hide pause ad')
+    this.rotationToken++
     this.stopRotationTimer()
     if (this.activePauseAdBreak) {
       console.log('[Player] Pause ad break found, removing it')
@@ -442,7 +453,17 @@ export default class Player {
     this.showPauseAd(this.pauseAdIndex)
   }
 
-  private showPauseAd(index: number): void {
+  private async showPauseAd(index: number): Promise<void> {
+    const token = ++this.rotationToken
+
+    // Fade out the creative currently displayed (CSS transition driven by the .simid-visible class)
+    const fadingOut = Array.from(this.simidIframes.values()).filter(i => i.classList.contains('simid-visible'))
+    if (fadingOut.length) {
+      fadingOut.forEach(i => i.classList.remove('simid-visible'))
+      await new Promise(resolve => window.setTimeout(resolve, PAUSE_AD_FADE_MS))
+      if (token !== this.rotationToken || !this.activePauseAdBreak) return // pause ended meanwhile
+    }
+
     // Remove the creative currently displayed. Resetting a SIMID controller asks the player to resume
     // playback, which must be ignored here since the pause is still ongoing.
     this.rotating = true
