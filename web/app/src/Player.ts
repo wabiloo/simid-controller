@@ -409,7 +409,7 @@ export default class Player {
     console.log('[Player] Hide pause ad')
     this.rotationToken++
     if (this.activePauseAdBreak) {
-      this.caption.show('User resumes playback, the rotation stops', 5000)
+      this.caption.show('User resumes playback, the rotation stops')
       this.pausePressCaptionShown = false
     } else if (this.pausePressCaptionShown) {
       // resumed before any ad was shown
@@ -451,13 +451,16 @@ export default class Player {
   private announcePauseAd(adId: string): void {
     const index = this.pauseAds.findIndex(a => a.adId === adId)
     if (index < 0) return
+    const n = this.pauseAds.length
+    const counter = `Ad ${index + 1}/${n}`
     this.pausePressCaptionShown = false
     if (!this.firstPauseAdShown) {
       this.firstPauseAdShown = true
-      const n = this.pauseAds.length
-      this.caption.show(n > 1 ? `Ad server returns ${n} ads, rotation starts` : 'Ad server returns 1 ad')
+      this.caption.show(n > 1 ? `${counter} · Ad server returns ${n} ads, rotation starts` : `${counter} · Ad server returns 1 ad`)
+    } else if (index === 0) {
+      this.caption.show(`${counter} · Back to start of carousel`)
     } else {
-      this.caption.show(`Ad #${index + 1}`)
+      this.caption.show(counter)
     }
   }
 

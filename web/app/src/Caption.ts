@@ -1,4 +1,6 @@
 // Narration overlay shown over the player (styles: #demo-caption in index.html)
+const MAX_VISIBLE_MS = 5000
+
 export default class Caption {
 
   private element: HTMLElement
@@ -10,7 +12,7 @@ export default class Caption {
     this.textElement = this.element.querySelector('#demo-caption-text') as HTMLElement
   }
 
-  public show(text: string, hideAfterMs?: number): void {
+  public show(text: string, hideAfterMs = MAX_VISIBLE_MS): void {
     window.clearTimeout(this.hideTimer)
     const wasVisible = this.element.classList.contains('visible')
     this.element.classList.add('visible')
@@ -28,9 +30,7 @@ export default class Caption {
       ], { duration: 650, easing: 'ease-out' })
     }
 
-    if (hideAfterMs) {
-      this.hideTimer = window.setTimeout(() => this.hide(), hideAfterMs)
-    }
+    this.hideTimer = window.setTimeout(() => this.hide(), hideAfterMs)
   }
 
   public hide(): void {
