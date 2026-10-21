@@ -34,6 +34,7 @@ export default class Player {
   private pauseAdIndex = 0
   private rotationTimer?: number
   private rotating = false
+  private pauseAdBackdrop: HTMLElement | null
   private rotationToken = 0
   private trackedAdIds: Set<string> = new Set<string>()
   private handledBreakIds: Set<string> = new Set<string>()
@@ -46,6 +47,7 @@ export default class Player {
   constructor(playerContainer: HTMLElement, playerElement: HTMLElement) {
     this.playerContainer = playerContainer
     this.playerElement = playerElement
+    this.pauseAdBackdrop = playerContainer.querySelector('#pause-ad-backdrop') as HTMLElement | null
     this.playerContainer.style.setProperty('--simid-fade-ms', `${PAUSE_AD_FADE_MS}ms`)
 
     SmartLib.getInstance().init('', '', '')
@@ -345,6 +347,7 @@ export default class Player {
     if (skipped && this.activePauseAdBreak) {
       // Pause ad dismissed without resuming: stop rotating, keep the player paused
       this.stopRotationTimer()
+      this.showBackdrop(false)
       return
     }
     if (skipped && adData) {
@@ -402,6 +405,7 @@ export default class Player {
     console.log('[Player] Hide pause ad')
     this.rotationToken++
     this.stopRotationTimer()
+    this.showBackdrop(false)
     if (this.activePauseAdBreak) {
       console.log('[Player] Pause ad break found, removing it')
       const breakId = this.activePauseAdBreak.id
@@ -432,8 +436,13 @@ export default class Player {
     this.smartlibSession.beginOutOfBandAdBreak(newBreak.id)
   }
 
+  private showBackdrop(show: boolean): void {
+    this.pauseAdBackdrop?.classList.toggle('visible', show)
+  }
+
   private startRotation(): void {
     this.stopRotationTimer()
+    this.showBackdrop(true)
     this.pauseAdIndex = 0
     this.showPauseAd(0)
     if (this.pauseAds.length > 1) {
