@@ -10,11 +10,11 @@
   "keywords": [],
   "author": "Broadpeak",
   "dependencies": {
-    "@broadpeak/smartlib": "6.0.3-861c04c",
-    "@broadpeak/smartlib-ad": "6.0.3-861c04c",
-    "@broadpeak/smartlib-analytics": "6.0.3-861c04c",
-    "@broadpeak/smartlib-bitmovin": "^6.0.3-861c04c",
-    "@broadpeak/smartlib-simid": "6.0.3-861c04c"
+    "@broadpeak/smartlib": "6.1.6-934a570",
+    "@broadpeak/smartlib-ad": "6.1.6-934a570",
+    "@broadpeak/smartlib-analytics": "6.1.6-934a570",
+    "@broadpeak/smartlib-bitmovin": "6.1.6-934a570",
+    "@broadpeak/smartlib-simid": "6.1.6-934a570"
   },
   "devDependencies": {
     "@broadpeak-tv/simid-controller": "file:../controller",
