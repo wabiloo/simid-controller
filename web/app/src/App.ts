@@ -60,9 +60,6 @@ export default class App {
   }
 
   private setupMetadata() {
-    const adTypeSelect = document.getElementById('ad-type-select') as HTMLSelectElement
-    adTypeSelect.onchange = () => this.player.setAdTypeCat(adTypeSelect.value)
-
     this.metadataButton.onclick = () => this.openMetadataOverlay()
 
     document.getElementById('metadata-close')!.onclick = () => this.closeMetadataOverlay()

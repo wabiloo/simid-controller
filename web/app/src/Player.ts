@@ -36,8 +36,6 @@ export default class Player {
   private trackedAdIds: Set<string> = new Set<string>()
   private handledBreakIds: Set<string> = new Set<string>()
 
-  private adTypeCat: string = 'aspect-full'
-
   private contentMetadata: Record<string, string> = {
     contentPosterUrl: 'https://io-fsly.cdn.rmcplus.fr/imagescaler002/rmcbfm/production/assets/1020933732470_9C860Fb/posters/e6bc41a1067de0b06d41cdaa066cc0d8/e6bc41a1067de0b06d41cdaa066cc0d8.jpg',
     contentTitle: 'Meridian'
@@ -145,10 +143,6 @@ export default class Player {
     simidController.load(autoStart)
 
     this.simidControllers.set(adId, simidController)
-  }
-
-  public setAdTypeCat(cat: string): void {
-    this.adTypeCat = cat
   }
 
   public getContentMetadata(): Record<string, string> {
@@ -381,7 +375,7 @@ export default class Player {
       if (this.smartlibSession) {
         console.log('[Player] Request pause ads')
         // autoBegin=false: the app begins the break once the ads are received, then rotates them
-        this.smartlibSession.requestOutOfBandAds('pause', 0, false, { cat: this.adTypeCat })
+        this.smartlibSession.requestOutOfBandAds('pause', 0, false, {})
       }
     }, 2000)
   }
