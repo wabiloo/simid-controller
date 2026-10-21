@@ -40,7 +40,7 @@ export default class Player {
   private handledBreakIds: Set<string> = new Set<string>()
 
   private contentMetadata: Record<string, string> = {
-    contentPosterUrl: 'https://io-fsly.cdn.rmcplus.fr/imagescaler002/rmcbfm/production/assets/1020933732470_9C860Fb/posters/e6bc41a1067de0b06d41cdaa066cc0d8/e6bc41a1067de0b06d41cdaa066cc0d8.jpg',
+    contentPosterUrl: 'https://a.ltrbxd.com/resized/film-poster/3/5/1/1/9/6/351196-meridian-0-600-0-900-crop.jpg?v=49a76b17bc',
     contentTitle: 'Meridian'
   }
 
