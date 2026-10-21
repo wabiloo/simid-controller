@@ -150,14 +150,6 @@ export default class Player {
     this.simidControllers.set(adId, simidController)
   }
 
-  public getContentMetadata(): Record<string, string> {
-    return { ...this.contentMetadata }
-  }
-
-  public setContentMetadata(metadata: Record<string, string>): void {
-    this.contentMetadata = metadata
-  }
-
   public handleResize() {
     const playerRect: DOMRect = this.getElementDimensions(this.playerContainer)
     console.log('[Player] Notify resize SIMID:', playerRect)
