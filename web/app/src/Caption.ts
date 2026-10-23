@@ -1,16 +1,20 @@
-// Narration overlay shown over the player (styles: #demo-caption in index.html)
+// Narration overlay shown over the player when the page is opened with ?osd=true (styles: #demo-caption in index.html)
 export default class Caption {
 
   private element: HTMLElement
   private textElement: HTMLElement
   private hideTimer?: number
+  private enabled: boolean
 
   constructor(container: HTMLElement) {
+    // Overlays are only shown with ?osd=true
+    this.enabled = new URL(window.location.href).searchParams.get('osd') === 'true'
     this.element = container.querySelector('#demo-caption') as HTMLElement
     this.textElement = this.element.querySelector('#demo-caption-text') as HTMLElement
   }
 
   public show(text: string, hideAfterMs?: number): void {
+    if (!this.enabled) return
     window.clearTimeout(this.hideTimer)
     const wasVisible = this.element.classList.contains('visible')
     this.element.classList.add('visible')
