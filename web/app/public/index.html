@@ -98,6 +98,91 @@
     iframe.simid-fade.simid-visible {
       opacity: 1;
     }
+    /* Slide sideways: new creative enters from the right, the previous one leaves to the left */
+    #player-container[data-transition="slide"] iframe.simid-fade {
+      opacity: 1;
+      transform: translateX(100%);
+      transition: transform var(--simid-fade-ms, 300ms) ease-in-out;
+    }
+    #player-container[data-transition="slide"] iframe.simid-fade.simid-visible {
+      transform: translateX(0);
+    }
+    #player-container[data-transition="slide"] iframe.simid-fade.simid-exit {
+      transform: translateX(-100%);
+    }
+    /* Zoom fade: the outgoing creative grows while fading out, the incoming one grows from slightly smaller */
+    #player-container[data-transition="zoom"] iframe.simid-fade {
+      transform: scale(.94);
+      transition: opacity var(--simid-fade-ms, 300ms) ease-in-out, transform var(--simid-fade-ms, 300ms) ease-out;
+    }
+    #player-container[data-transition="zoom"] iframe.simid-fade.simid-visible {
+      transform: scale(1);
+    }
+    #player-container[data-transition="zoom"] iframe.simid-fade.simid-exit {
+      transform: scale(1.06);
+    }
+    /* Parallax: the incoming creative slides in over a slower, fading outgoing one */
+    #player-container[data-transition="parallax"] iframe.simid-fade {
+      opacity: 1;
+      transform: translateX(100%);
+      transition: transform var(--simid-fade-ms, 300ms) cubic-bezier(.22, .8, .3, 1), opacity var(--simid-fade-ms, 300ms) ease-in;
+    }
+    #player-container[data-transition="parallax"] iframe.simid-fade.simid-visible {
+      transform: translateX(0);
+    }
+    #player-container[data-transition="parallax"] iframe.simid-fade.simid-exit {
+      transform: translateX(-30%);
+      opacity: 0;
+    }
+    /* Iris: the incoming creative opens through a circle growing from the centre (and fades in), while the outgoing
+       one closes the same way (and fades out) */
+    #player-container[data-transition="iris"] iframe.simid-fade {
+      clip-path: circle(0% at 50% 50%);
+      transition: clip-path var(--simid-fade-ms, 300ms) ease-in-out, opacity var(--simid-fade-ms, 300ms) ease-in-out;
+    }
+    #player-container[data-transition="iris"] iframe.simid-fade.simid-visible {
+      clip-path: circle(75% at 50% 50%);
+    }
+    /* Pause ad transition selector */
+    #transition-picker {
+      position: fixed;
+      white-space: nowrap;
+      top: 10px;
+      right: 10px;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, .6);
+      font-size: 13px;
+      opacity: .35;
+      transition: opacity .2s;
+    }
+    #transition-picker:hover, #transition-picker:focus-within {
+      opacity: 1;
+    }
+    #transition-picker input {
+      width: 56px;
+      font: inherit;
+      color: inherit;
+      background: #222;
+      border: 1px solid #555;
+      border-radius: 4px;
+      padding: 2px 4px;
+    }
+    #transition-picker label:not(:first-child) {
+      margin-left: 8px;
+    }
+    #transition-picker select {
+      font: inherit;
+      color: inherit;
+      background: #222;
+      border: 1px solid #555;
+      border-radius: 4px;
+      padding: 2px 4px;
+    }
 
     /* Narration overlay (see Caption.ts) */
     #demo-caption {
@@ -151,6 +236,22 @@
 </head>
 <body>
 
+<div id="transition-picker">
+  <label for="transition-select">Pause ad transition</label>
+  <select id="transition-select">
+    <option value="fade">Fade via player (current)</option>
+    <option value="overlap">Overlap</option>
+    <option value="crossfade">Crossfade</option>
+    <option value="slide">Slide sideways</option>
+    <option value="zoom">Zoom fade</option>
+    <option value="parallax">Parallax slide</option>
+    <option value="iris">Iris reveal</option>
+  </select>
+  <label for="ad-duration-input">Ad duration (s)</label>
+  <input id="ad-duration-input" type="number" min="1" step="1" value="10">
+  <label for="pause-delay-input">Pause delay (s)</label>
+  <input id="pause-delay-input" type="number" min="0" step="0.5" value="2">
+</div>
 <main>
 
   <div class="app">

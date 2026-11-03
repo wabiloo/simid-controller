@@ -9,8 +9,16 @@ import SimidController from './SimidController'
 
 declare const bitmovin: any
 
-const PAUSE_AD_ROTATION_MS = 10000
-const PAUSE_AD_FADE_MS = 300
+
+// How the pause ad carousel moves from one creative to the next
+export type PauseAdTransition = 'fade' | 'overlap' | 'crossfade' | 'slide' | 'zoom' | 'parallax' | 'iris'
+const PAUSE_AD_TRANSITION_MS: Record<PauseAdTransition, number> = {
+  fade: 300, overlap: 600, crossfade: 600, slide: 600, zoom: 600, parallax: 800, iris: 800
+}
+// Transitions where the outgoing creative is animated out (the others leave it in place under the incoming one)
+const OUTGOING_LEAVES: PauseAdTransition[] = ['crossfade', 'slide', 'zoom', 'parallax', 'iris']
+// Transitions that also need the .simid-exit class for a dedicated exit animation
+const OUTGOING_EXIT_CLASS: PauseAdTransition[] = ['slide', 'zoom', 'parallax']
 
 export default class Player {
 
@@ -40,6 +48,10 @@ export default class Player {
   private pausePressCaptionShown = false
   private pauseAdBackdrop: HTMLElement | null
   private rotationToken = 0
+  private transition: PauseAdTransition = 'fade'
+  private adDurationMs = 10000
+  private pauseDelayMs = 2000
+  private pendingExit?: { adId: string, token: number }
   private trackedAdIds: Set<string> = new Set<string>()
   private handledBreakIds: Set<string> = new Set<string>()
 
@@ -53,11 +65,30 @@ export default class Player {
     this.playerElement = playerElement
     this.pauseAdBackdrop = playerContainer.querySelector('#pause-ad-backdrop') as HTMLElement | null
     this.caption = new Caption(playerContainer)
-    this.playerContainer.style.setProperty('--simid-fade-ms', `${PAUSE_AD_FADE_MS}ms`)
+    this.setTransition(this.transition)
 
     SmartLib.getInstance().init('', '', '')
 
     this.loadPlayer()
+  }
+
+  public setTransition(mode: PauseAdTransition): void {
+    this.transition = mode
+    this.playerContainer.dataset.transition = mode
+    this.playerContainer.style.setProperty('--simid-fade-ms', `${PAUSE_AD_TRANSITION_MS[mode]}ms`)
+  }
+
+  public setAdDuration(seconds: number): void {
+    this.adDurationMs = seconds * 1000
+    // Apply immediately to a running carousel (the current ad gets a full new period)
+    if (this.rotationTimer !== undefined) {
+      this.stopRotationTimer()
+      this.rotationTimer = window.setInterval(() => this.rotatePauseAd(), this.adDurationMs)
+    }
+  }
+
+  public setPauseDelay(seconds: number): void {
+    this.pauseDelayMs = seconds * 1000
   }
 
   public async load(url: string, startOffset?: number) {
@@ -287,6 +318,8 @@ export default class Player {
       simidIframe.classList.remove('simid-visible')
     }
 
+    if (show && this.activePauseAdBreak && adId === this.activePauseAdId) this.onPauseAdShown()
+
     // trigger trackers (explicitly, AD_TRACKERS_NON_LINEAR_AUTO_SEND is off), once per ad
     if (show && this.activePauseAdBreak) this.announcePauseAd(adId)
 
@@ -397,7 +430,7 @@ export default class Player {
         // autoBegin=false: the app begins the break once the ads are received, then rotates them
         this.smartlibSession.requestOutOfBandAds('pause', 0, false, {})
       }
-    }, 2000)
+    }, this.pauseDelayMs)
   }
 
   private onVideoPlay(): void {
@@ -411,6 +444,7 @@ export default class Player {
   private endPauseAd(): void {
     console.log('[Player] Hide pause ad')
     this.rotationToken++
+    this.pendingExit = undefined
     if (this.activePauseAdBreak) {
       this.caption.show('User resumes playback, the carousel stops', 5000)
       this.pausePressCaptionShown = false
@@ -477,7 +511,7 @@ export default class Player {
     this.pauseAdIndex = 0
     this.showPauseAd(0)
     if (this.pauseAds.length > 1) {
-      this.rotationTimer = window.setInterval(() => this.rotatePauseAd(), PAUSE_AD_ROTATION_MS)
+      this.rotationTimer = window.setInterval(() => this.rotatePauseAd(), this.adDurationMs)
     }
   }
 
@@ -496,11 +530,17 @@ export default class Player {
   private async showPauseAd(index: number): Promise<void> {
     const token = ++this.rotationToken
 
+    if (this.transition !== 'fade') {
+      this.showPauseAdWithTransition(index, token)
+      return
+    }
+    this.pendingExit = undefined
+
     // Fade out the creative currently displayed (CSS transition driven by the .simid-visible class)
     const fadingOut = Array.from(this.simidIframes.values()).filter(i => i.classList.contains('simid-visible'))
     if (fadingOut.length) {
       fadingOut.forEach(i => i.classList.remove('simid-visible'))
-      await new Promise(resolve => window.setTimeout(resolve, PAUSE_AD_FADE_MS))
+      await new Promise(resolve => window.setTimeout(resolve, PAUSE_AD_TRANSITION_MS.fade))
       if (token !== this.rotationToken || !this.activePauseAdBreak) return // pause ended meanwhile
     }
 
@@ -515,13 +555,72 @@ export default class Player {
     }
 
     const adData = this.pauseAds[index]
+    if (!adData) return
+    this.activePauseAdId = adData.adId
+    this.loadPauseSimid(adData, true)
+  }
+
+  // overlap / crossfade / slide: the next creative is preloaded (hidden) and starts while the current one is still
+  // displayed. The current one is only removed once the transition is over (see onPauseAdShown).
+  private showPauseAdWithTransition(index: number, token: number): void {
+    const adData = this.pauseAds[index]
+    if (!adData) return
+    if (!this.simidControllers.has(adData.adId) && !this.loadPauseSimid(adData, false)) return
+
+    const outgoingId = this.activePauseAdId
+    this.pendingExit = outgoingId && outgoingId !== adData.adId ? { adId: outgoingId, token } : undefined
+    this.activePauseAdId = adData.adId
+    this.simidControllers.get(adData.adId)?.start()
+  }
+
+  // Called when a pause ad creative becomes visible
+  private onPauseAdShown(): void {
+    if (this.transition === 'fade') return
+    const exit = this.pendingExit
+    this.pendingExit = undefined
+    if (!exit || exit.token !== this.rotationToken) {
+      this.preloadNextPauseAd()
+      return
+    }
+
+    // overlap: the incoming creative fades in on top of the outgoing one, which stays as is
+    const outgoing = this.simidIframes.get(exit.adId)
+    if (OUTGOING_LEAVES.includes(this.transition)) outgoing?.classList.remove('simid-visible')
+    if (OUTGOING_EXIT_CLASS.includes(this.transition)) outgoing?.classList.add('simid-exit')
+
+    window.setTimeout(() => {
+      if (exit.token !== this.rotationToken || !this.activePauseAdBreak) return // pause ended meanwhile
+      this.resetPauseController(exit.adId)
+      this.preloadNextPauseAd()
+    }, PAUSE_AD_TRANSITION_MS[this.transition])
+  }
+
+  private preloadNextPauseAd(): void {
+    if (this.transition === 'fade' || !this.activePauseAdBreak || this.pauseAds.length < 2) return
+    const next = this.pauseAds[(this.pauseAdIndex + 1) % this.pauseAds.length]
+    if (!next || this.simidControllers.has(next.adId)) return
+    this.loadPauseSimid(next, false)
+  }
+
+  // Resetting a SIMID controller asks the player to resume playback, which must be ignored while the pause is ongoing
+  private resetPauseController(adId: string): void {
+    this.rotating = true
+    try {
+      this.simidControllers.get(adId)?.reset()
+      this.simidControllers.delete(adId)
+    } finally {
+      this.rotating = false
+    }
+  }
+
+  private loadPauseSimid(adData: any, autoStart: boolean): boolean {
     const iframeResource = adData?.nonLinearIframeResources?.[0]
     if (!iframeResource) {
       console.warn('[Player] Pause ad has no SIMID resource:', adData)
-      return
+      return false
     }
-    this.activePauseAdId = adData.adId
     const adParameters = this.injectContentMetadata(iframeResource.parameters)
-    this.loadSimid(adData.adId, iframeResource.url, adParameters, adData.clickURL, 0, true)
+    this.loadSimid(adData.adId, iframeResource.url, adParameters, adData.clickURL, 0, autoStart)
+    return true
   }
 }
