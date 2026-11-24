@@ -8,6 +8,11 @@
   <script src="https://cdn.bitmovin.com/player/web/8/bitmovinplayer.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/bitmovin-player-ui@4/dist/js/bitmovinplayer-ui.js"></script>
 
+  <!-- fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&display=swap">
+
   <!-- app -->
   <script src="./dist/main.js"></script>
 
@@ -18,37 +23,488 @@
       box-sizing: border-box;
     }
 
+    html, body {
+      height: 100%;
+    }
+
     body {
+      display: flex;
+      flex-direction: column;
       background-color: black;
       color: white;
       text-align: center;
-      font-family: Helvetica, Arial, sans-serif;
+      font-family: 'Ubuntu', Helvetica, Arial, sans-serif;
       font-size: 1vw;
     }
 
     main {
-      min-height: 100vh;
+      flex: 1;
+      min-height: 0;
       display: flex;
       flex-direction: column;
-      background: #111;
       overflow: hidden;
+      background:
+        radial-gradient(135% 135% at 100% 100%, #5f76a6 0%, #4a5d88 30%, #3a4869 62%, #2f3a58 100%);
     }
 
+    /* The area left under the toolbar: it is a size container so that the player can be sized to fit it exactly */
     .app {
       flex: 1;
+      min-height: 0;
+      container-type: size;
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: center;
+      gap: var(--device-gap, 0);
       overflow: hidden;
+    }
+
+    /*
+     * Device: #device > #frame > (browser chrome | #screen > (#player-container, phone page) | TV chin), #stand.
+     * With the device "none" only #screen > #player-container is visible: the player fills the area (16:9).
+     */
+    #device {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    #frame {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #screen {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
     }
 
     #player-container {
       position: relative;
+      flex: none;
       aspect-ratio: 16 / 9;
-      width: min(100%, calc(100vh * 16 / 9));
+      width: min(100cqw, 100cqh * 16 / 9);
       height: auto;
-      max-height: 100vh;
     }
+
+    .only-web, .only-ctv, .only-mobile, #remote, #rotate {
+      display: none;
+    }
+
+    /* ---------- Web: a browser window with tabs ---------- */
+    body[data-device="web"] {
+      --margin: 24px;
+      --chrome: 82px;
+    }
+
+    body[data-device="web"] #player-container {
+      width: min(
+        100cqw - 2 * var(--margin),
+        (100cqh - 2 * var(--margin) - var(--chrome)) * 16 / 9
+      );
+    }
+
+    body[data-device="web"] #frame {
+      border-radius: 11px;
+      overflow: hidden;
+      background: #dee1e6;
+      box-shadow: 0 0 0 1px rgba(0, 0, 0, .35), 0 30px 70px rgba(0, 0, 0, .55), 0 8px 20px rgba(0, 0, 0, .35);
+    }
+
+    body[data-device="web"] .only-web {
+      display: flex;
+    }
+
+    .browser-chrome {
+      flex-direction: column;
+      height: var(--chrome);
+      text-align: left;
+      font-size: 12px;
+      color: #5f6368;
+      user-select: none;
+    }
+
+    .browser-tabs {
+      flex: none;
+      height: 40px;
+      display: flex;
+      align-items: flex-end;
+      gap: 2px;
+      padding: 0 10px 0 12px;
+      background: #dee1e6;
+    }
+
+    .traffic-lights {
+      align-self: center;
+      display: flex;
+      gap: 8px;
+      margin-right: 14px;
+    }
+
+    .traffic-lights i {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+    }
+
+    .traffic-lights i:nth-child(1) { background: #ff5f57; }
+    .traffic-lights i:nth-child(2) { background: #febc2e; }
+    .traffic-lights i:nth-child(3) { background: #28c840; }
+
+    .browser-tab {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 190px;
+      height: 32px;
+      padding: 0 10px 0 12px;
+      border-radius: 9px 9px 0 0;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .browser-tab span {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .browser-tab.active {
+      background: #fff;
+      color: #202124;
+    }
+
+    .browser-tab .close {
+      flex: none;
+      font-size: 15px;
+      line-height: 1;
+      opacity: .7;
+    }
+
+    .browser-tab .favicon {
+      flex: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      background: #9aa0a6;
+    }
+
+    .browser-tab.active .favicon {
+      background: linear-gradient(135deg, #2563eb, #1e40af);
+    }
+
+    .browser-tabs .new-tab {
+      align-self: center;
+      width: 26px;
+      text-align: center;
+      font-size: 18px;
+      color: #5f6368;
+    }
+
+    .browser-bar {
+      flex: none;
+      height: 42px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 14px;
+      background: #fff;
+      box-shadow: 0 1px 0 #dadce0;
+    }
+
+    .browser-bar svg {
+      flex: none;
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: #5f6368;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .browser-address {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 28px;
+      padding: 0 14px;
+      border-radius: 14px;
+      background: #f1f3f4;
+      color: #202124;
+      font-size: 13px;
+    }
+
+    .browser-address svg {
+      width: 13px;
+      height: 13px;
+    }
+
+    .browser-address .path {
+      color: #5f6368;
+    }
+
+    .browser-avatar {
+      flex: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #f59e0b, #dc2626);
+    }
+
+    /* Resizing the browser window (see App.ts): drag any edge or corner, double-click to go back to 16:9 */
+    .resize-handle {
+      position: absolute;
+      z-index: 80;
+    }
+    .resize-handle[data-edge="n"] { top: 0; left: 12px; right: 12px; height: 5px; cursor: ns-resize; }
+    .resize-handle[data-edge="s"] { bottom: 0; left: 12px; right: 12px; height: 5px; cursor: ns-resize; }
+    .resize-handle[data-edge="e"] { right: 0; top: 12px; bottom: 12px; width: 5px; cursor: ew-resize; }
+    .resize-handle[data-edge="w"] { left: 0; top: 12px; bottom: 12px; width: 5px; cursor: ew-resize; }
+    .resize-handle[data-edge="ne"] { top: 0; right: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+    .resize-handle[data-edge="sw"] { bottom: 0; left: 0; width: 12px; height: 12px; cursor: nesw-resize; }
+    .resize-handle[data-edge="nw"] { top: 0; left: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+    .resize-handle[data-edge="se"] { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }
+
+    #size-readout {
+      position: absolute;
+      left: 50%;
+      bottom: 12px;
+      transform: translateX(-50%);
+      padding: 4px 12px;
+      border-radius: 14px;
+      background: rgba(10, 14, 24, .75);
+      color: #d4d7db;
+      font-size: 13px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity .25s;
+    }
+    #size-readout.visible {
+      opacity: 1;
+    }
+
+    /* ---------- CTV: TV set with its remote control ---------- */
+    body[data-device="ctv"] {
+      --bezel: 12px;
+      --chin: 22px;
+      --feet: 24px;
+      --remote-w: 170px;
+      --device-gap: 56px;
+      --margin: 28px;
+    }
+
+    body[data-device="ctv"] #player-container {
+      width: min(
+        100cqw - var(--remote-w) - var(--device-gap) - 2 * var(--bezel) - 2 * var(--margin),
+        (100cqh - 2 * var(--margin) - var(--bezel) - var(--chin) - var(--feet)) * 16 / 9
+      );
+      box-shadow: 0 0 0 2px #000, 0 0 0 3px #2c2f35;
+    }
+
+    /* Faint reflection on the glass */
+    body[data-device="ctv"] #player-container::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      pointer-events: none;
+      background:
+        linear-gradient(118deg, rgba(255, 255, 255, .07) 0%, rgba(255, 255, 255, .02) 28%, rgba(255, 255, 255, 0) 42%),
+        radial-gradient(120% 90% at 50% 120%, rgba(255, 255, 255, .03), rgba(255, 255, 255, 0) 60%);
+    }
+
+    /* The TV only keeps the seek bar of the player UI: the rest is driven with the remote */
+    body[data-device="ctv"] .bmpui-controlbar-bottom,
+    body[data-device="ctv"] .bmpui-ui-playbacktoggle-overlay {
+      display: none !important;
+    }
+
+    body[data-device="ctv"] #frame {
+      padding: var(--bezel) var(--bezel) 0;
+      border-radius: 9px;
+      background:
+        linear-gradient(165deg, #34373e 0%, #15171b 38%, #0b0c0e 70%, #1a1c21 100%);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, .16),
+        inset 0 0 0 1px #000,
+        0 0 0 1px #2a2c31,
+        0 28px 50px -10px rgba(0, 0, 0, .9),
+        0 8px 18px rgba(0, 0, 0, .6);
+    }
+
+    body[data-device="ctv"] .only-ctv {
+      display: flex;
+    }
+
+    .tv-chin {
+      height: var(--chin);
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      font-size: 8px;
+      letter-spacing: 3px;
+      color: rgba(255, 255, 255, .38);
+      user-select: none;
+    }
+
+    .tv-chin i {
+      position: absolute;
+      right: 18px;
+      top: 50%;
+      width: 4px;
+      height: 4px;
+      margin-top: -2px;
+      border-radius: 50%;
+      background: #d33;
+      box-shadow: 0 0 5px 1px rgba(221, 51, 51, .55);
+    }
+
+    /* Stand: two short legs on a thin metal bar, like a slim LED TV */
+    .tv-feet {
+      position: relative;
+      justify-content: space-between;
+      width: 54%;
+      height: var(--feet);
+    }
+
+    .tv-feet i {
+      width: 14px;
+      height: calc(var(--feet) - 3px);
+      background: linear-gradient(90deg, #3f434a, #707680 45%, #383b42);
+      clip-path: polygon(10% 0, 90% 0, 100% 100%, 0 100%);
+    }
+
+    .tv-feet::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 6px;
+      border-radius: 2px;
+      background: linear-gradient(#7a808a, #4c5058 55%, #32353b);
+      box-shadow: 0 8px 14px rgba(0, 0, 0, .5);
+    }
+
+    /* Remote control */
+    body[data-device="ctv"] #remote {
+      display: block;
+      flex: none;
+      width: var(--remote-w);
+    }
+
+    .remote-body {
+      position: relative;
+      padding: 18px 0 20px;
+      border-radius: 85px 85px 44px 44px;
+      background: linear-gradient(160deg, #343a58 0%, #1b1f31 55%, #12151f 100%);
+      border: 1px solid #3a4160;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12), 0 14px 30px rgba(0, 0, 0, .6);
+    }
+
+    .remote-led {
+      display: block;
+      width: 6px;
+      height: 6px;
+      margin: 0 auto 14px;
+      border-radius: 50%;
+      background: #e5484d;
+      box-shadow: 0 0 6px rgba(229, 72, 77, .7);
+    }
+
+    .remote-dpad {
+      position: relative;
+      width: 124px;
+      height: 124px;
+      margin: 0 auto;
+      border-radius: 50%;
+      background: #0d1019;
+      border: 1px solid #3a4160;
+      box-shadow: inset 0 2px 8px rgba(0, 0, 0, .7);
+    }
+
+    .remote-body button {
+      font: inherit;
+      color: #fff;
+      cursor: pointer;
+      border: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      transition: background .1s, transform .1s;
+    }
+
+    .remote-body svg {
+      width: 18px;
+      height: 18px;
+      fill: currentColor;
+      display: block;
+      margin: auto;
+      pointer-events: none;
+    }
+
+    .dpad {
+      position: absolute;
+      width: 38px;
+      height: 32px;
+      background: transparent;
+      border-radius: 8px;
+    }
+
+    .dpad.up { left: 43px; top: 4px; }
+    .dpad.down { left: 43px; bottom: 4px; }
+    .dpad.down svg { transform: rotate(180deg); }
+    .dpad.left { left: 4px; top: 46px; }
+    .dpad.left svg { transform: rotate(-90deg); }
+    .dpad.right { right: 4px; top: 46px; }
+    .dpad.right svg { transform: rotate(90deg); }
+
+    .remote-body .ok {
+      position: absolute;
+      left: 38px;
+      top: 38px;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      background: linear-gradient(#f4f4f6, #c9ccd6);
+      color: #12151f;
+      font-weight: 700;
+      font-size: 13px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, .5);
+    }
+
+    .remote-row {
+      display: flex;
+      justify-content: center;
+      gap: 18px;
+      margin-top: 16px;
+    }
+
+    .remote-body .round {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: #1c2132;
+      border: 1px solid #4a5276;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, .4);
+    }
+
+    .remote-body .round svg {
+      width: 17px;
+      height: 17px;
+    }
+
+    .remote-body .dpad:hover, .remote-body .dpad.pressed { background: rgba(255, 255, 255, .12); }
+    .remote-body .round:hover { background: #2a3150; }
+    .remote-body .ok:hover { background: linear-gradient(#fff, #d8dbe4); }
+    .remote-body .round:active, .remote-body .round.pressed,
+    .remote-body .ok:active, .remote-body .ok.pressed { transform: scale(.92); background: #4a5ec0; color: #fff; }
 
     #player {
       position: absolute;
@@ -59,6 +515,416 @@
     }
 
 
+    /* ---------- Mobile: a phone, portrait or landscape ---------- */
+    body[data-device="mobile"] {
+      --bezel: 11px;
+      --margin: 24px;
+      --rotate-space: 64px;
+      --device-gap: 16px;
+      --phone-ratio: 2.1667;
+    }
+
+    body[data-device="mobile"] .only-mobile {
+      display: flex;
+    }
+
+    body[data-device="mobile"] #rotate {
+      display: grid;
+    }
+
+    body[data-device="mobile"] #frame {
+      padding: var(--bezel);
+      border-radius: 48px;
+      background: #050506;
+      box-shadow:
+        0 0 0 2px #50535a,
+        0 0 0 3px #1a1b1e,
+        inset 0 0 0 1px #24262b,
+        0 30px 60px rgba(0, 0, 0, .7);
+    }
+
+    /* Side buttons */
+    body[data-device="mobile"] #frame::before,
+    body[data-device="mobile"] #frame::after {
+      content: '';
+      position: absolute;
+      background: #3b3e44;
+    }
+
+    body[data-device="mobile"][data-orientation="portrait"] #frame::before {
+      right: -5px;
+      top: 22%;
+      width: 3px;
+      height: 11%;
+      border-radius: 0 2px 2px 0;
+    }
+
+    body[data-device="mobile"][data-orientation="portrait"] #frame::after {
+      left: -5px;
+      top: 17%;
+      width: 3px;
+      height: 15%;
+      border-radius: 2px 0 0 2px;
+      background: linear-gradient(#3b3e44 0 42%, transparent 42% 58%, #3b3e44 58%);
+    }
+
+    body[data-device="mobile"][data-orientation="landscape"] #frame::before {
+      top: -5px;
+      right: 22%;
+      width: 11%;
+      height: 3px;
+      border-radius: 2px 2px 0 0;
+    }
+
+    body[data-device="mobile"][data-orientation="landscape"] #frame::after {
+      bottom: -5px;
+      right: 17%;
+      width: 15%;
+      height: 3px;
+      border-radius: 0 0 2px 2px;
+      background: linear-gradient(90deg, #3b3e44 0 42%, transparent 42% 58%, #3b3e44 58%);
+    }
+
+    body[data-device="mobile"] #frame.rotating {
+      animation: phone-rotate .45s cubic-bezier(.3, .7, .3, 1);
+    }
+
+    @keyframes phone-rotate {
+      from { transform: rotate(-90deg) scale(.82); }
+      to { transform: none; }
+    }
+
+    body[data-device="mobile"] #screen {
+      justify-content: flex-start;
+      background: #000;
+      border-radius: 37px;
+      overflow: hidden;
+    }
+
+    body[data-device="mobile"][data-orientation="portrait"] #screen {
+      --screen-h: min(
+        100cqh - 2 * var(--margin) - 2 * var(--bezel),
+        (100cqw - 2 * var(--margin) - 2 * var(--bezel) - var(--rotate-space)) * var(--phone-ratio)
+      );
+      height: var(--screen-h);
+      width: calc(var(--screen-h) / var(--phone-ratio));
+      font-size: calc(var(--screen-h) / 52);
+    }
+
+    body[data-device="mobile"][data-orientation="landscape"] #screen {
+      --screen-w: min(
+        100cqw - 2 * var(--margin) - 2 * var(--bezel) - var(--rotate-space),
+        (100cqh - 2 * var(--margin) - 2 * var(--bezel)) * var(--phone-ratio)
+      );
+      width: var(--screen-w);
+      height: calc(var(--screen-w) / var(--phone-ratio));
+      justify-content: center;
+    }
+
+    body[data-device="mobile"][data-orientation="portrait"] #player-container {
+      width: 100%;
+    }
+
+    body[data-device="mobile"][data-orientation="landscape"] #player-container {
+      width: auto;
+      height: 100%;
+    }
+
+    /* The caption is sized for a wide screen: tone it down on a small one */
+    body[data-device="mobile"] #demo-caption {
+      min-width: 0;
+      max-width: 94%;
+      bottom: 12%;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 10px;
+    }
+
+    body[data-device="mobile"] #demo-caption img {
+      height: 20px;
+    }
+
+    body[data-device="mobile"] #demo-caption-text {
+      font-size: 11px;
+    }
+
+    body[data-device="mobile"][data-orientation="portrait"] .phone-status,
+    body[data-device="mobile"][data-orientation="portrait"] .phone-page {
+      display: flex;
+    }
+
+    .phone-island {
+      position: absolute;
+      z-index: 60;
+      background: #000;
+      pointer-events: none;
+    }
+
+    body[data-device="mobile"][data-orientation="portrait"] .phone-island {
+      top: 10px;
+      left: 50%;
+      width: 28%;
+      height: 26px;
+      transform: translateX(-50%);
+      border-radius: 14px;
+    }
+
+    body[data-device="mobile"][data-orientation="landscape"] .phone-island {
+      left: 8px;
+      top: 50%;
+      width: 24px;
+      height: 28%;
+      transform: translateY(-50%);
+      border-radius: 14px;
+    }
+
+    .phone-status {
+      flex: none;
+      width: 100%;
+      height: 3.7em;
+      align-items: center;
+      justify-content: space-between;
+      padding: .3em 1.3em 0 1.4em;
+      font-size: 1.15em;
+      font-weight: 600;
+      background: #000;
+      user-select: none;
+    }
+
+    .phone-status .icons {
+      display: flex;
+      align-items: center;
+      gap: .45em;
+      font-size: .8em;
+    }
+
+    .phone-status .carrier, .phone-status .network {
+      font-size: .8em;
+      letter-spacing: .02em;
+    }
+
+    .phone-status .network {
+      font-weight: 700;
+      margin-left: -.1em;
+    }
+
+    .phone-status svg {
+      height: .95em;
+      fill: #fff;
+    }
+
+    .phone-page {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      flex-direction: column;
+      gap: 1.1em;
+      padding: 1.3em 1.4em;
+      overflow: hidden;
+      text-align: left;
+      background: #0f1115;
+    }
+
+    .phone-page .title-row {
+      display: flex;
+      gap: 1em;
+      align-items: flex-start;
+    }
+
+    .phone-page .poster {
+      flex: none;
+      width: 4.6em;
+      aspect-ratio: 2 / 3;
+      border-radius: .5em;
+      background: #222 center / cover;
+    }
+
+    .phone-page h2 {
+      font-size: 1.7em;
+      margin-bottom: .25em;
+    }
+
+    .phone-page .meta {
+      color: #9aa0a6;
+      font-size: 1em;
+    }
+
+    .phone-page .chips {
+      display: flex;
+      gap: .6em;
+    }
+
+    .phone-page .chips span {
+      padding: .55em 1.1em;
+      border-radius: 2em;
+      background: #232730;
+      font-size: 1em;
+    }
+
+    .phone-page .chips span:first-child {
+      background: #2563eb;
+      font-weight: 600;
+    }
+
+    .phone-page .rail {
+      display: flex;
+      gap: .8em;
+    }
+
+    .phone-page .rail i {
+      flex: 1;
+      aspect-ratio: 16 / 9;
+      border-radius: .5em;
+      background: linear-gradient(135deg, #2a2f3a, #181b22);
+    }
+
+    .phone-page .line {
+      height: .8em;
+      border-radius: .4em;
+      background: #1c2029;
+    }
+
+    .phone-page .line.short {
+      width: 60%;
+    }
+
+    #rotate {
+      flex: none;
+      width: 44px;
+      height: 44px;
+      place-items: center;
+      padding: 0;
+      border-radius: 50%;
+      border: 1px solid #444;
+      background: #1b1b1b;
+      color: #ddd;
+      cursor: pointer;
+    }
+
+    #rotate:hover {
+      background: #2a2a2a;
+    }
+
+    #rotate svg {
+      width: 22px;
+      height: 22px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    /* ---------- Click-through: new tab (Web) or web view (Mobile) inside the device ---------- */
+    #page-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 100;
+      display: none;
+      flex-direction: column;
+      background: #fff;
+    }
+
+    #page-overlay.open {
+      display: flex;
+    }
+
+    #page-overlay iframe {
+      position: static;
+      flex: 1;
+      width: 100%;
+      height: auto;
+      min-height: 0;
+      border: 0;
+      background: #fff;
+    }
+
+    body[data-device="web"] #page-overlay.open {
+      animation: page-fade .25s ease-out;
+    }
+
+    @keyframes page-fade {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    body[data-device="mobile"][data-orientation="portrait"] #page-overlay {
+      top: 3.7em;
+      border-radius: 1.6em 1.6em 0 0;
+      overflow: hidden;
+      box-shadow: 0 -10px 30px rgba(0, 0, 0, .55);
+    }
+
+    body[data-device="mobile"] #page-overlay.open {
+      animation: sheet-up .35s cubic-bezier(.2, .8, .2, 1);
+    }
+
+    @keyframes sheet-up {
+      from { transform: translateY(100%); }
+      to { transform: none; }
+    }
+
+    .page-bar {
+      flex: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1em;
+      height: 3.4em;
+      padding: 0 1.2em;
+      background: #f2f2f7;
+      border-bottom: 1px solid #d1d1d6;
+      color: #1c1c1e;
+      font-size: 1.1em;
+      text-align: left;
+    }
+
+    .page-bar button {
+      font: inherit;
+      font-weight: 600;
+      color: #0a84ff;
+      background: none;
+      border: 0;
+      cursor: pointer;
+    }
+
+    .page-bar .page-url {
+      display: flex;
+      align-items: center;
+      gap: .4em;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: .95em;
+    }
+
+    #page-host {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .page-bar .page-url svg {
+      flex: none;
+      width: .8em;
+      height: .8em;
+      fill: none;
+      stroke: #6c6c70;
+      stroke-width: 2.4;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .page-bar .page-more {
+      color: #0a84ff;
+      letter-spacing: .1em;
+      font-weight: 700;
+    }
+
+    .browser-tab.page-tab .favicon {
+      background: linear-gradient(135deg, #2fa84f, #0b3b2c);
+    }
+
+    /* ---------- Ads ---------- */
     iframe {
       position: absolute;
       top: 0;
@@ -83,6 +949,10 @@
       -webkit-backdrop-filter: blur(24px);
       backdrop-filter: blur(24px);
       transition: opacity var(--simid-fade-ms, 300ms) ease-in-out;
+    }
+
+    #player-container:not([data-transition="fade"]) #pause-ad-backdrop {
+      display: none;
     }
 
     #pause-ad-backdrop.visible {
@@ -143,45 +1013,181 @@
     #player-container[data-transition="iris"] iframe.simid-fade.simid-visible {
       clip-path: circle(75% at 50% 50%);
     }
-    /* Pause ad transition selector */
-    #transition-picker {
-      position: fixed;
+    /* Controls bar */
+    #toolbar {
+      flex: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      padding: 8px 14px;
+      background: #1b1b1b;
+      border-bottom: 1px solid #333;
+      font-size: 13px;
+      color: #aeb2b8;
       white-space: nowrap;
-      top: 10px;
-      right: 10px;
-      z-index: 100;
+      text-align: left;
+    }
+    #toolbar .divider {
+      align-self: stretch;
+      width: 1px;
+      margin: 2px 6px;
+      background: #3a3d42;
+    }
+    #device-select {
+      display: flex;
+      padding: 2px;
+      gap: 2px;
+      border: 1px solid #444;
+      border-radius: 8px;
+      background: #222;
+    }
+    #device-select button {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 26px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: none;
+      color: #8b9098;
+      cursor: pointer;
+      transition: background .15s, color .15s;
+    }
+    #device-select button:hover {
+      color: #d4d7db;
+    }
+    #device-select button.active {
+      background: #3a4f7a;
+      color: #fff;
+    }
+    #device-select svg {
+      width: 18px;
+      height: 18px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #toolbar .icon-button {
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: 1px solid #555;
+      border-radius: 6px;
+      background: #222;
+      color: #b5b9c0;
+      cursor: pointer;
+    }
+    #toolbar .icon-button:hover {
+      background: #2d3140;
+      color: #fff;
+    }
+    #toolbar .icon-button[hidden] {
+      display: none;
+    }
+    #toolbar .icon-button svg {
+      width: 15px;
+      height: 15px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #content-select {
+      max-width: 200px;
+    }
+
+    /* Form to add a content */
+    #content-dialog {
+      margin: auto;
+      width: min(460px, 92vw);
+      padding: 20px 22px;
+      border: 1px solid #3a3f4d;
+      border-radius: 12px;
+      background: #1d2029;
+      color: #d4d7db;
+      font-family: inherit;
+      font-size: 13px;
+      text-align: left;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+    }
+    #content-dialog::backdrop {
+      background: rgba(8, 10, 16, .6);
+    }
+    #content-dialog h2 {
+      font-size: 17px;
+      margin-bottom: 4px;
+      color: #fff;
+    }
+    #content-dialog .hint {
+      margin-bottom: 14px;
+      color: #8b9098;
+    }
+    #content-dialog label {
+      display: block;
+      margin-bottom: 10px;
+      color: #b5b9c0;
+    }
+    #content-dialog label span {
+      color: #737883;
+    }
+    #content-dialog input, #content-dialog textarea, #content-dialog select {
+      display: block;
+      width: 100%;
+      margin-top: 4px;
+      padding: 6px 8px;
+      border: 1px solid #484d5c;
+      border-radius: 6px;
+      background: #14161d;
+      color: #e6e8ec;
+      font: inherit;
+    }
+    #content-dialog input:focus, #content-dialog textarea:focus, #content-dialog select:focus {
+      outline: none;
+      border-color: #5b7bd5;
+    }
+    #content-dialog .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    #content-dialog .actions button {
+      padding: 6px 16px;
+      border: 1px solid #484d5c;
+      border-radius: 6px;
+      background: #262a36;
+      color: #d4d7db;
+      font: inherit;
+      cursor: pointer;
+    }
+    #content-dialog .actions button.primary {
+      border-color: #3a6bd8;
+      background: #3a6bd8;
+      color: #fff;
+    }
+
+    #toolbar .control {
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 6px 10px;
-      border-radius: 8px;
-      background: rgba(0, 0, 0, .6);
-      font-size: 13px;
-      opacity: .35;
-      transition: opacity .2s;
     }
-    #transition-picker:hover, #transition-picker:focus-within {
-      opacity: 1;
+    #toolbar input, #toolbar select {
+      font: inherit;
+      color: #d4d7db;
+      background: #222;
+      border: 1px solid #555;
+      border-radius: 4px;
+      padding: 2px 4px;
     }
-    #transition-picker input {
+    #toolbar input {
       width: 56px;
-      font: inherit;
-      color: inherit;
-      background: #222;
-      border: 1px solid #555;
-      border-radius: 4px;
-      padding: 2px 4px;
-    }
-    #transition-picker label:not(:first-child) {
-      margin-left: 8px;
-    }
-    #transition-picker select {
-      font: inherit;
-      color: inherit;
-      background: #222;
-      border: 1px solid #555;
-      border-radius: 4px;
-      padding: 2px 4px;
     }
 
     /* Narration overlay (see Caption.ts) */
@@ -234,42 +1240,184 @@
     }
   </style>
 </head>
-<body>
+<body data-device="none" data-orientation="portrait">
 
-<div id="transition-picker">
-  <label for="transition-select">Pause ad transition</label>
-  <select id="transition-select">
-    <option value="fade">Fade via player (current)</option>
-    <option value="overlap">Overlap</option>
-    <option value="crossfade">Crossfade</option>
-    <option value="slide">Slide sideways</option>
-    <option value="zoom">Zoom fade</option>
-    <option value="parallax">Parallax slide</option>
-    <option value="iris">Iris reveal</option>
-  </select>
-  <label for="ad-duration-input">Ad duration (s)</label>
-  <input id="ad-duration-input" type="number" min="1" step="1" value="10">
-  <label for="pause-delay-input">Pause delay (s)</label>
-  <input id="pause-delay-input" type="number" min="0" step="0.5" value="2">
+<div id="toolbar">
+  <div class="control">
+    <span id="device-label">Device</span>
+    <div id="device-select" role="radiogroup" aria-label="Device">
+      <button type="button" role="radio" data-device="none" title="None" aria-label="None">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.500"/><path d="M10.500 9.500l4 2.500-4 2.500z" fill="currentColor"/></svg>
+      </button>
+      <button type="button" role="radio" data-device="web" title="Web" aria-label="Web">
+        <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.500"/><path d="M2.500 18.500h19l-1.200-3.500H3.700z"/></svg>
+      </button>
+      <button type="button" role="radio" data-device="ctv" title="CTV" aria-label="CTV">
+        <svg viewBox="0 0 24 24"><rect x="2.500" y="4" width="19" height="12.500" rx="1.800"/><path d="M8 20h8M12 16.500V20"/></svg>
+      </button>
+      <button type="button" role="radio" data-device="mobile" title="Mobile" aria-label="Mobile">
+        <svg viewBox="0 0 24 24"><rect x="7" y="2.500" width="10" height="19" rx="2.200"/><path d="M10.500 5.500h3"/><circle cx="12" cy="18.500" r=".7" fill="currentColor"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="divider"></div>
+  <div class="control">
+    <label for="content-select">Content</label>
+    <select id="content-select"></select>
+    <button id="content-add" class="icon-button" type="button" title="Add content" aria-label="Add content">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button id="content-delete" class="icon-button" type="button" title="Delete this content" aria-label="Delete this content" hidden>
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>
+    </button>
+  </div>
+  <div class="divider"></div>
+  <div class="control">
+    <label for="transition-select">Pause ad transition</label>
+    <select id="transition-select">
+      <option value="fade">Fade via player (current)</option>
+      <option value="overlap">Overlap</option>
+      <option value="crossfade">Crossfade</option>
+      <option value="slide">Slide sideways</option>
+      <option value="zoom">Zoom fade</option>
+      <option value="parallax">Parallax slide</option>
+      <option value="iris">Iris reveal</option>
+    </select>
+  </div>
+  <div class="control">
+    <label for="ad-duration-input">Ad duration (s)</label>
+    <input id="ad-duration-input" type="number" min="1" step="1" value="5">
+  </div>
+  <div class="control">
+    <label for="pause-delay-input">Pause delay (s)</label>
+    <input id="pause-delay-input" type="number" min="0" step="0.5" value="2">
+  </div>
 </div>
 <main>
 
   <div class="app">
-    <div id="player-container">
-      <div id="player">
+    <div id="device">
+      <div id="frame">
+        <div class="resize-handle only-web" data-edge="n"></div>
+        <div class="resize-handle only-web" data-edge="s"></div>
+        <div class="resize-handle only-web" data-edge="e"></div>
+        <div class="resize-handle only-web" data-edge="w"></div>
+        <div class="resize-handle only-web" data-edge="ne"></div>
+        <div class="resize-handle only-web" data-edge="nw"></div>
+        <div class="resize-handle only-web" data-edge="se"></div>
+        <div class="resize-handle only-web" data-edge="sw"></div>
+
+        <!-- Web: browser window chrome -->
+        <div class="browser-chrome only-web">
+          <div class="browser-tabs">
+            <div class="traffic-lights"><i></i><i></i><i></i></div>
+            <div class="browser-tab active"><i class="favicon"></i><span>La Teoría del Big Bang - Broadpeak</span><b class="close">&times;</b></div>
+            <div class="browser-tab"><i class="favicon"></i><span>Inbox (3) - Mail</span><b class="close">&times;</b></div>
+            <div class="browser-tab"><i class="favicon"></i><span>Programme guide</span><b class="close">&times;</b></div>
+            <div class="new-tab">+</div>
+          </div>
+          <div class="browser-bar">
+            <svg viewBox="0 0 24 24"><path d="M19 12H5M12 5l-7 7 7 7"/></svg>
+            <svg viewBox="0 0 24 24" style="opacity:.45"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></svg>
+            <div class="browser-address">
+              <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+              <span>demos.broadpeak.io<span class="path">/watch/bigbangtheory</span></span>
+            </div>
+            <div class="browser-avatar"></div>
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+          </div>
+        </div>
+
+        <div id="screen">
+
+          <!-- Mobile: status bar, camera island and the page around the video -->
+          <div class="phone-status only-mobile">
+            <span class="icons">
+              <span class="carrier">BPK</span>
+              <svg viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx=".8"/><rect x="5" y="5.5" width="3" height="6.5" rx=".8"/><rect x="10" y="3" width="3" height="9" rx=".8"/><rect x="15" y="0" width="3" height="12" rx=".8"/></svg>
+              <span class="network">5G</span>
+            </span>
+            <span class="icons">
+              <svg viewBox="0 0 27 12"><rect x=".5" y=".5" width="22" height="11" rx="3.200" fill="none" stroke="#fff" opacity=".5"/><rect x="2" y="2" width="19" height="8" rx="2"/><path d="M24 4v4c.8-.3 1.500-1.100 1.500-2S24.800 4.300 24 4z" opacity=".5"/></svg>
+              <span id="phone-clock">9:41</span>
+            </span>
+          </div>
+
+          <div id="player-container">
+            <div id="player">
+            </div>
+            <div id="pause-ad-backdrop"></div>
+            <div id="demo-caption">
+              <img src="logo-white.png" alt="Broadpeak">
+              <div class="divider"></div>
+              <div id="demo-caption-text"></div>
+            </div>
+            <!-- iframe -->
+          </div>
+
+          <div class="phone-page only-mobile">
+            <div class="title-row">
+              <div class="poster" style="background-image:url('https://bpkio-cs-demos.s3-eu-west-1.amazonaws.com/atres/teoria-big-bang.png')"></div>
+              <div>
+                <h2>La Teoría del Big Bang</h2>
+                <div class="meta">Temporada 2 - Episodio 4</div>
+              </div>
+            </div>
+            <div class="chips"><span>Resume</span><span>My list</span><span>Share</span></div>
+            <div class="line"></div>
+            <div class="line short"></div>
+            <div class="rail"><i></i><i></i></div>
+            <div class="line"></div>
+            <div class="line short"></div>
+          </div>
+
+          <div class="phone-island only-mobile"></div>
+
+          <!-- Click-through: opens over the whole viewport (Web) or as a web view sheet (Mobile) -->
+          <div id="page-overlay">
+            <div class="page-bar only-mobile">
+              <button id="page-done" type="button">Done</button>
+              <span class="page-url"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="page-host"></span></span>
+              <span class="page-more">&middot;&middot;&middot;</span>
+            </div>
+            <iframe id="page-frame" title="Landing page"></iframe>
+          </div>
+        </div>
+
+        <!-- CTV: chin of the TV -->
+        <div class="tv-chin only-ctv">BROADPEAK<i></i></div>
       </div>
-      <div id="pause-ad-backdrop"></div>
-      <div id="demo-caption">
-        <img src="logo-white.png" alt="Broadpeak">
-        <div class="divider"></div>
-        <div id="demo-caption-text"></div>
-      </div>
-      <!-- iframe -->
+      <div class="tv-feet only-ctv"><i></i><i></i></div>
     </div>
+    <div id="size-readout"></div>
+    <aside id="remote" aria-label="Remote control"></aside>
+    <button id="rotate" type="button" title="Rotate the phone" aria-label="Rotate the phone">
+      <svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.500"/><path d="M3 9a9 9 0 0 1 3-4M21 15a9 9 0 0 1-3 4M3 5v4h4M21 19v-4h-4" stroke-width="0"/><path d="M2 12a10 10 0 0 0 3 7M22 12a10 10 0 0 0-3-7"/></svg>
+    </button>
   </div>
 
 </main>
 
+
+<dialog id="content-dialog">
+  <form id="content-form" autocomplete="off">
+    <h2>Add content</h2>
+    <p class="hint">Pre-filled from the current content. These values are injected into the creatives as ad parameters.</p>
+    <label>Name <span>(shown in the list)</span><input name="name" placeholder="Defaults to the title"></label>
+    <label>Stream URL<input name="streamUrl" type="url" required placeholder="https://stream.broadpeak.io/…/manifest.mpd"></label>
+    <label>Content path <span>(contentPath)</span><input name="contentPath" placeholder="Derived from the stream URL when empty"></label>
+    <label>Title <span>(card.title)</span><input name="contentTitle" required></label>
+    <label>Subtitle <span>(card.text, one line per row)</span><textarea name="contentSubtitle" rows="2"></textarea></label>
+    <label>Portrait image URL <span>(card.imageUrl)</span><input name="contentPortraitImage" type="url"></label>
+    <label>Landscape image URL <span>(contentLandscapeImage)</span><input name="contentLandscapeImage" type="url"></label>
+    <label>Language <span>(lang)</span><select name="lang"></select></label>
+    <div class="actions">
+      <button type="button" id="content-cancel">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
 </body>
 <script>
   document.addEventListener('DOMContentLoaded', function () {

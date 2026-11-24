@@ -5,12 +5,23 @@ import '@broadpeak/smartlib-analytics'
 import '@broadpeak/smartlib-bitmovin'
 import { GenericSimidControllerApi } from '@broadpeak/smartlib-simid'
 import Caption from './Caption'
+import { ContentMetadata, DEFAULT_CONTENT_METADATA } from './ContentMetadata'
+import { RemoteKey, pressRemoteKey } from './Remote'
 import SimidController from './SimidController'
 
 declare const bitmovin: any
 
 
 // How the pause ad carousel moves from one creative to the next
+// Creatives that get the landscape image instead of the portrait one as card.imageUrl
+const LANDSCAPE_IMAGE_CREATIVES = ['pulpix-pause-fs-nl']
+
+// Where the creatives run: class is desktop, ctv or mobile; orientation is landscape or portrait
+export interface DeviceInfo {
+  class: 'desktop' | 'ctv' | 'mobile'
+  orientation: 'landscape' | 'portrait'
+}
+
 export type PauseAdTransition = 'fade' | 'overlap' | 'crossfade' | 'slide' | 'zoom' | 'parallax' | 'iris'
 const PAUSE_AD_TRANSITION_MS: Record<PauseAdTransition, number> = {
   fade: 300, overlap: 600, crossfade: 600, slide: 600, zoom: 600, parallax: 800, iris: 800
@@ -49,16 +60,19 @@ export default class Player {
   private pauseAdBackdrop: HTMLElement | null
   private rotationToken = 0
   private transition: PauseAdTransition = 'fade'
-  private adDurationMs = 10000
+  private adDurationMs = 5000
   private pauseDelayMs = 2000
   private pendingExit?: { adId: string, token: number }
   private trackedAdIds: Set<string> = new Set<string>()
   private handledBreakIds: Set<string> = new Set<string>()
 
-  private contentMetadata: Record<string, string> = {
-    contentPosterUrl: 'https://a.ltrbxd.com/resized/film-poster/3/5/1/1/9/6/351196-meridian-0-600-0-900-crop.jpg?v=49a76b17bc',
-    contentTitle: 'Meridian'
-  }
+  // CTV device: creatives are loaded from same-origin blob: URLs so that the remote control can send them key events
+  private deviceProvider?: () => DeviceInfo
+  private pageOpener?: (uri: string) => boolean
+  private sameOriginCreatives = false
+  private creativeBlobs: Map<string, string> = new Map<string, string>()
+
+  private contentMetadata: ContentMetadata = { ...DEFAULT_CONTENT_METADATA }
 
   constructor(playerContainer: HTMLElement, playerElement: HTMLElement) {
     this.playerContainer = playerContainer
@@ -76,6 +90,67 @@ export default class Player {
     this.transition = mode
     this.playerContainer.dataset.transition = mode
     this.playerContainer.style.setProperty('--simid-fade-ms', `${PAUSE_AD_TRANSITION_MS[mode]}ms`)
+  }
+
+  // Lets the device handle the creatives' click-through (return true when it did), instead of opening a browser tab
+  public setPageOpener(opener: (uri: string) => boolean): void {
+    this.pageOpener = opener
+  }
+
+  // Describes the device the creatives run on (device.class and device.orientation in their ad parameters)
+  public setDeviceProvider(provider: () => DeviceInfo): void {
+    this.deviceProvider = provider
+  }
+
+  public setSameOriginCreatives(enabled: boolean): void {
+    this.sameOriginCreatives = enabled
+  }
+
+  // Presses a remote-control button: the creative on screen gets the key event when it can be reached,
+  // otherwise the button acts on the content player
+  public pressRemoteKey(key: RemoteKey): void {
+    console.log(`[Player] Remote key: ${key}`)
+    if (pressRemoteKey(this.getActiveCreativeIframe(), key)) return
+
+    switch (key) {
+      case 'ok':
+      case 'playpause':
+        if (this.player.isPlaying()) this.player.pause()
+        else this.player.play()
+        break
+      case 'rew':
+        this.player.seek(Math.max(0, this.player.getCurrentTime() - 10))
+        break
+      case 'ff':
+        this.player.seek(this.player.getCurrentTime() + 10)
+        break
+    }
+  }
+
+  private getActiveCreativeIframe(): HTMLIFrameElement | undefined {
+    const active = this.activePauseAdId ? this.simidIframes.get(this.activePauseAdId) : undefined
+    if (active?.isConnected) return active
+    return Array.from(this.simidIframes.values()).find(i => i.isConnected && i.style.display !== 'none')
+  }
+
+  // Fetches the creatives' HTML and serves it from blob: URLs (same origin as this page), keeping relative resources
+  // working through a <base> element. A creative that cannot be fetched is simply loaded from its own URL.
+  private async prefetchCreatives(ads: any[]): Promise<void> {
+    const urls = new Set<string>(ads.map(ad => ad?.nonLinearIframeResources?.[0]?.url).filter(Boolean))
+    await Promise.all(Array.from(urls).filter(url => !this.creativeBlobs.has(url)).map(async url => {
+      try {
+        const response = await fetch(url, { cache: 'no-cache' })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html')
+        const base = doc.createElement('base')
+        base.href = new URL(url, window.location.href).href
+        doc.head.insertBefore(base, doc.head.firstChild)
+        const html = '<!doctype html>\n' + doc.documentElement.outerHTML
+        this.creativeBlobs.set(url, URL.createObjectURL(new Blob([html], { type: 'text/html' })))
+      } catch (e) {
+        console.warn(`[Player] Could not load creative as same-origin, using it as is: ${url}`, e)
+      }
+    }))
   }
 
   public setAdDuration(seconds: number): void {
@@ -134,29 +209,77 @@ export default class Player {
   }
 
   public async stop() {
-    this.simidControllers.forEach(controller => controller.reset())
+    // Whatever was going on for the previous stream is over, including its pause ads
+    window.clearTimeout(this.pauseAdTimer)
+    this.pauseAdTimer = undefined
+    this.stopRotationTimer()
+    this.rotationToken++
+    this.pendingExit = undefined
+    this.activePauseAdBreak = undefined
+    this.activePauseAdId = undefined
+    this.pauseAds = []
+    this.paused = false
+    this.showBackdrop(false)
+    this.caption.hide()
+    this.rotating = true
+    try {
+      this.simidControllers.forEach(controller => controller.reset())
+      this.simidControllers.clear()
+    } finally {
+      this.rotating = false
+    }
     this.smartlibSession?.stopStreamingSession()
+    this.smartlibSession = undefined
     await this.player.unload()
   }
 
-  private injectContentMetadata(adParameters: string): string {
+  public getContentMetadata(): ContentMetadata {
+    return { ...this.contentMetadata }
+  }
+
+  // Changes (some of) the metadata injected into the creatives from now on
+  public setContentMetadata(metadata: Partial<ContentMetadata>): void {
+    this.contentMetadata = { ...this.contentMetadata, ...metadata }
+  }
+
+  /**
+   * Adds the content metadata to the ad parameters of a creative (a JSON string), to be called when the creative is
+   * initialised. The title, the subtitle and the portrait image go into the card object (card.title, card.text,
+   * card.imageUrl; the landscape
+   * image for the creatives listed in LANDSCAPE_IMAGE_CREATIVES, identified by the creativeId of the ad parameters), which is merged
+   * with the card of the ad parameters (its other properties, such as text, are kept). The other values are added as
+   * they are (lang, contentPath, contentLandscapeImage), plus content.durationSec and
+   * content.positionSec (merged with the content object of the ad parameters, like the card), which are computed from
+   * the player's playhead at that moment. They replace the ones the ad parameters may already have. The device the player
+   * runs on is added as device.class and device.orientation.
+   */
+  public injectContentMetadata(adParameters: string): string {
     let params: Record<string, any> = {}
     try {
       params = JSON.parse(adParameters)
     } catch {
-      // adParameters was not valid JSON — start from empty object
+      // adParameters was not valid JSON: start from an empty object
     }
-    Object.assign(params, this.contentMetadata)
-    params.durationRemaining = this.getRemainingDuration()
+    const { contentTitle, contentSubtitle, contentPortraitImage, ...others } = this.contentMetadata
+    const imageUrl = LANDSCAPE_IMAGE_CREATIVES.includes(params.creativeId) ? this.contentMetadata.contentLandscapeImage : contentPortraitImage
+    Object.assign(params, others)
+    params.card = { ...(params.card || {}), imageUrl, title: contentTitle, text: contentSubtitle }
+    if (this.deviceProvider) params.device = { ...(params.device || {}), ...this.deviceProvider() }
+    params.content = { ...(params.content || {}), ...this.getPlayback() }
     return JSON.stringify(params)
   }
 
-  private getRemainingDuration(): string {
+  // Where the playhead is: content.durationSec (total duration, only when known: it must be above 0) and
+  // content.positionSec (from 0 up), both in seconds
+  private getPlayback(): { durationSec?: number, positionSec: number } {
+    const round = (seconds: number) => Math.round(seconds * 10) / 10
+    const position = this.player.getCurrentTime()
     const duration = this.player.getDuration()
-    if (!duration || !isFinite(duration) || isNaN(duration)) return '...'
-    const remaining = Math.max(0, duration - this.player.getCurrentTime())
-    if (remaining < 60) return '< 1 min'
-    return `${Math.floor(remaining / 60)} min`
+    const playback: { durationSec?: number, positionSec: number } = {
+      positionSec: position && isFinite(position) && position > 0 ? round(position) : 0
+    }
+    if (duration && isFinite(duration) && round(duration) > 0) playback.durationSec = round(duration)
+    return playback
   }
 
   public loadSimid(adId: string, creativeUri: string, adParameters: string, clickThruUrl: string, duration: number, autoStart = false) {
@@ -169,7 +292,7 @@ export default class Player {
       adParameters,
       clickThruUrl
     }
-    const simidController = new SimidController(playerRect, playerRect, creativeUri, creativeData, duration, false, -1)
+    const simidController = new SimidController(playerRect, playerRect, this.creativeBlobs.get(creativeUri) ?? creativeUri, creativeData, duration, false, -1)
 
     simidController.onGetMediaState = () => this.getMediaState()
     simidController.onAddSimid = (iframe: HTMLIFrameElement) => this.addSimidIframe(adId, iframe)
@@ -255,13 +378,18 @@ export default class Player {
             const iframeResource = adData.nonLinearIframeResources[0]
             const adParameters = this.injectContentMetadata(iframeResource.parameters)
             const duration = adData.duration ? (adData.duration / 1000) : 0
-            this.loadSimid(adData.adId, iframeResource.url, adParameters, adData.clickURL, duration)
+            this.loadSimid(adData.adId, iframeResource.url, adParameters, iframeResource.clickURL, duration)
           }
         },
         onAdBegin: (adData: any, adBreakData: any) => {
           console.log('[Player] onAdBegin:', adData)
           if (this.isPauseAdBreak(adBreakData)) {
-            if (adData.adId === this.pauseAds[0]?.adId) this.startRotation()
+            if (adData.adId === this.pauseAds[0]?.adId) {
+              const pauseBreak = this.activePauseAdBreak
+              const start = () => { if (this.activePauseAdBreak === pauseBreak) this.startRotation() }
+              if (this.sameOriginCreatives) this.prefetchCreatives(this.pauseAds).then(start)
+              else start()
+            }
             return
           }
           const simidController = this.simidControllers.get(adData.adId)
@@ -374,11 +502,14 @@ export default class Player {
 
   private openPage(uri: string) {
     console.log('[Player] Open page:', uri)
+    if (this.pageOpener?.(uri)) return
     window.open(uri, '_blank')
   }
 
   private completeAd(adId: string, skipped: boolean) {
     console.log('[Player] Complete ad, skipped:', skipped)
+    // The creative's session is over: nothing more to send to it (e.g. on resize)
+    this.simidControllers.delete(adId)
     const adData = this.adDatas.get(adId)
     if (skipped && this.activePauseAdBreak) {
       // Pause ad dismissed without resuming: stop rotating, keep the player paused
@@ -392,6 +523,10 @@ export default class Player {
   }
 
   private getElementDimensions(element: HTMLElement): DOMRect {
+    // Layout size of the container: unlike getBoundingClientRect() it is not affected by transforms (e.g. while the phone is turning)
+    if (element === this.playerContainer) {
+      return new DOMRect(0, 0, this.playerContainer.offsetWidth, this.playerContainer.offsetHeight)
+    }
     const containerRect = this.playerContainer.getBoundingClientRect()
     const elementRect = element.getBoundingClientRect()
     elementRect.x -= containerRect.x
@@ -401,11 +536,12 @@ export default class Player {
 
   private setElementDimensions(element: HTMLElement, dimensions: DOMRect) {
     console.log(`[Player] Resize ${element.id} x:${dimensions.x} y:${dimensions.y} w:${dimensions.width} h:${dimensions.height}`)
-    const containerRect = this.playerContainer.getBoundingClientRect()
-    element.style.height =  (dimensions.height * 100 / containerRect.height).toFixed(2) + '%'
-    element.style.width = (dimensions.width * 100 / containerRect.width).toFixed(2) + '%'
-    element.style.left = (dimensions.x * 100 / containerRect.width).toFixed(2) + '%'
-    element.style.top = (dimensions.y * 100 / containerRect.height).toFixed(2) + '%'
+    const containerWidth = this.playerContainer.offsetWidth
+    const containerHeight = this.playerContainer.offsetHeight
+    element.style.height =  (dimensions.height * 100 / containerHeight).toFixed(2) + '%'
+    element.style.width = (dimensions.width * 100 / containerWidth).toFixed(2) + '%'
+    element.style.left = (dimensions.x * 100 / containerWidth).toFixed(2) + '%'
+    element.style.top = (dimensions.y * 100 / containerHeight).toFixed(2) + '%'
   }
 
   private skipCurrentAd(adData: any) {
@@ -486,8 +622,9 @@ export default class Player {
   }
 
   private announcePauseAd(adId: string): void {
-    const index = this.pauseAds.findIndex(a => a.adId === adId)
-    if (index < 0) return
+    // Ads of a pause break can share the same adId (e.g. through the interactive ad maker): rely on the rotation index
+    const index = this.pauseAdIndex
+    if (!this.pauseAds[index]) return
     const n = this.pauseAds.length
     const counter = `Ad ${index + 1}/${n}`
     this.pausePressCaptionShown = false
@@ -620,7 +757,7 @@ export default class Player {
       return false
     }
     const adParameters = this.injectContentMetadata(iframeResource.parameters)
-    this.loadSimid(adData.adId, iframeResource.url, adParameters, adData.clickURL, 0, autoStart)
+    this.loadSimid(adData.adId, iframeResource.url, adParameters, iframeResource.clickURL, 0, autoStart)
     return true
   }
 }
