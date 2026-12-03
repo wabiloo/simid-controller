@@ -25,6 +25,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
@@ -167,6 +168,8 @@ class PlayerActivity : AppCompatActivity() {
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(TAG, "Playback error", error)
+                (generateSequence<Throwable>(error) { it.cause }.firstOrNull { it is HttpDataSource.InvalidResponseCodeException } as? HttpDataSource.InvalidResponseCodeException)
+                    ?.let { Log.e(TAG, "HTTP ${it.responseCode} for ${it.dataSpec.uri}") }
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
