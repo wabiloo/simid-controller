@@ -2,47 +2,65 @@ package tv.broadpeak.simid.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
-import androidx.activity.ComponentActivity
-import androidx.tv.material3.ExperimentalTvMaterial3Api
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 
-const val DEFAULT_STREAM_URL = "https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd"
+// Entry point: the channel list. OK on a channel opens the full-screen player on it.
+class MainActivity : AppCompatActivity() {
 
-const val DEFAULT_CREATIVE_URL = "https://interactiveadvertisingbureau.github.io/SIMID/examples/creatives/banner_nonlinear.html"
-const val DEFAULT_CREATIVE_AD_PARAMS = "{\"bannerText\":\"Click here to draw!\",\"webUrl\":\"https://quickdraw.withgoogle.com/\"}"
-const val DEFAULT_CREATIVE_DURATION = 10
+    private lateinit var channels: List<Channel>
 
-const val DEFAULT_STREAM_BPKIO_URL = "https://dcv5s0ei7csoc.cloudfront.net/2ab56412b1163ee103b9ed7065a20563/AVOD/Meridian_1920x1080_30fps_SDR/conditioned/stream.mpd?midfreq=40&coll=cooldrink&adid=crea&max_ads=1&nldur=20&vdur=600&vod=true"
-
-class MainActivity : ComponentActivity() {
-
-    @OptIn(ExperimentalTvMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        findViewById<View>(R.id.buttonLoadDefault).setOnClickListener {
-            startActivity(
-                Intent(
-                    this,
-                    PlayerActivity::class.java
-                )
-                    .putExtra("url", DEFAULT_STREAM_URL)
-                    .putExtra("creativeUrl", DEFAULT_CREATIVE_URL)
-                    .putExtra("creativeAdParams", DEFAULT_CREATIVE_AD_PARAMS)
-                    .putExtra("creativeDuration", DEFAULT_CREATIVE_DURATION)
-            )
+        channels = Channel.load(this)
+        findViewById<RecyclerView>(R.id.channelGrid).apply {
+            layoutManager = GridLayoutManager(this@MainActivity, 4)
+            adapter = ChannelAdapter()
         }
 
-        findViewById<View>(R.id.buttonLoadBpkio).setOnClickListener {
-            startActivity(
-                Intent(
-                    this,
-                    PlayerActivity::class.java
-                )
-                    .putExtra("url", DEFAULT_STREAM_BPKIO_URL)
-            )
+        val deviceId = findViewById<TextView>(R.id.deviceId)
+        deviceId.text = getString(R.string.device_id, DeviceId.get(this))
+        findViewById<View>(R.id.buttonResetDeviceId).setOnClickListener {
+            deviceId.text = getString(R.string.device_id, DeviceId.reset(this))
         }
     }
-}
 
+    private fun open(index: Int) {
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_CHANNEL_INDEX, index))
+    }
+
+    private inner class ChannelAdapter : RecyclerView.Adapter<ChannelAdapter.Holder>() {
+        inner class Holder(view: View) : RecyclerView.ViewHolder(view) {
+            val logo: ImageView = view.findViewById(R.id.channelLogo)
+            val number: TextView = view.findViewById(R.id.channelNumber)
+            val name: TextView = view.findViewById(R.id.channelName)
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+            val view = LayoutInflater.from(parent.context).inflate(R.layout.item_channel, parent, false)
+            view.setOnFocusChangeListener { v, hasFocus ->
+                v.animate().scaleX(if (hasFocus) 1.08f else 1f).scaleY(if (hasFocus) 1.08f else 1f).setDuration(120).start()
+            }
+            return Holder(view)
+        }
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val channel = channels[position]
+            holder.logo.setImageResource(channel.logo)
+            holder.number.text = channel.number
+            holder.name.text = channel.name
+            holder.itemView.setOnClickListener { open(position) }
+            if (position == 0) holder.itemView.requestFocus()
+        }
+
+        override fun getItemCount() = channels.size
+    }
+}

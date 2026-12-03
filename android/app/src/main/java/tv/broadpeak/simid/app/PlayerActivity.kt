@@ -1,20 +1,30 @@
 package tv.broadpeak.simid.app
 
 import android.animation.ValueAnimator
-import android.content.Intent
-import android.graphics.Rect
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.WebView
-import androidx.activity.enableEdgeToEdge
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -22,11 +32,9 @@ import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.ui.PlayerView
-import androidx.core.net.toUri
-import androidx.media3.common.util.UnstableApi
 import tv.broadpeak.simid.controller.CreativeData
-import tv.broadpeak.simid.controller.MediaState
 import tv.broadpeak.simid.controller.Dimensions
+import tv.broadpeak.simid.controller.MediaState
 import tv.broadpeak.simid.controller.SimidController
 import tv.broadpeak.smartlib.SmartLib
 import tv.broadpeak.smartlib.ad.AdBreakData
@@ -34,369 +42,542 @@ import tv.broadpeak.smartlib.ad.AdData
 import tv.broadpeak.smartlib.ad.AdManager
 import tv.broadpeak.smartlib.ad.simid.GenericSimidControllerApi
 import tv.broadpeak.smartlib.session.streaming.StreamingSession
+import tv.broadpeak.smartlib.session.streaming.StreamingSessionOptions
 import java.net.URL
+import java.util.concurrent.Executors
 
-// Create a SIMID controller adapter that extends GenericSimidControllerApi,
-// and provide SIMID controller name for logging purpose
 class SimidControllerAdapter : GenericSimidControllerApi() {
-    override fun getSimidControllerName(): String {
-        return "MySIMIDController"
-    }
+    override fun getSimidControllerName(): String = "LondonFtag"
 }
 
+// Full-screen zapping player. Zapping uses CH+/CH-, or the digit keys (channel number).
+// Ads are out-of-band: "on-zap" a few seconds after tuning, "pause" a few seconds after the viewer pauses.
 class PlayerActivity : AppCompatActivity() {
 
-    private var playerContainer: ViewGroup? = null
-    private var playerView: PlayerView? = null
-
-    private var player: ExoPlayer? = null
-
-    private var session: StreamingSession? = null
-
-    private var adDatas: MutableMap<String, AdData>  = mutableMapOf()
-    private var simidControllers: MutableMap<String, SimidController>  = mutableMapOf()
-    private var simidWebViews: MutableMap<String, WebView>  = mutableMapOf()
-
-    private var simidControllerAdapter: SimidControllerAdapter? = null
-
-    // Global flag to control animation usage
-    private var useAnimations: Boolean = true
-
     companion object {
-        private const val TAG = "Player"
+        const val EXTRA_CHANNEL_INDEX = "channelIndex"
 
-        private const val ANIMATION_DURATION_MS = 300L
+        private const val TAG = "LondonFtag"
+
+        private const val ZAP_AD_DELAY_MS = 3000L
+        private const val ZAP_AD_DURATION_S = 30f
+        private const val ZAP_AD_TAG = "atres-smartclip-banner"
+        private const val PAUSE_AD_DELAY_MS = 3000L
+
+        private const val DIGIT_ENTRY_TIMEOUT_MS = 1500L
+        private const val BANNER_HOLD_MS = 3000L
+        private const val RESIZE_ANIMATION_MS = 300L
     }
 
-    @OptIn(UnstableApi::class)
+    private lateinit var channels: List<Channel>
+    private var channelIndex = -1
+
+    private lateinit var playerContainer: ViewGroup
+    private lateinit var playerView: PlayerView
+    private lateinit var zapDim: View
+    private lateinit var banner: View
+    private lateinit var bannerLogo: ImageView
+    private lateinit var bannerNumber: TextView
+    private lateinit var bannerName: TextView
+    private lateinit var digitEntry: TextView
+
+    private var player: ExoPlayer? = null
+    private var session: StreamingSession? = null
+    private var simidControllerAdapter: SimidControllerAdapter? = null
+    private val simidControllers = mutableMapOf<String, SimidController>()
+    private val simidWebViews = mutableMapOf<String, WebView>()
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val sessionExecutor = Executors.newSingleThreadExecutor()
+    // Incremented on every tune: callbacks from a previous channel are dropped
+    private var generation = 0
+
+    private var zapAdRequest: Runnable? = null
+    private var zapAdEnd: Runnable? = null
+    private var activeZapAdBreak: AdBreakData? = null
+
+    private var pauseAdRequest: Runnable? = null
+    private var activePauseAdBreak: AdBreakData? = null
+
+    private var digits = ""
+    private val commitDigits = Runnable { commitDigitEntry() }
+    private val hideBanner = Runnable { banner.animate().alpha(0f).setDuration(400).start() }
+    private var deviceId = ""
+
+    // Back dismisses the pause ad (and leaves the video paused); otherwise it leaves the player
+    private val dismissOnBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            endPauseAd()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
         setContentView(R.layout.activity_player)
+        onBackPressedDispatcher.addCallback(this, dismissOnBack)
 
         playerContainer = findViewById(R.id.playerContainer)
         playerView = findViewById(R.id.playerView)
+        zapDim = findViewById(R.id.zapDim)
+        banner = findViewById(R.id.channelBanner)
+        bannerLogo = findViewById(R.id.bannerLogo)
+        bannerNumber = findViewById(R.id.bannerNumber)
+        bannerName = findViewById(R.id.bannerName)
+        digitEntry = findViewById(R.id.digitEntry)
 
-        val b = intent.extras
-        val inputUrl = b?.getString("url") ?: return
+        channels = Channel.load(this)
+        deviceId = DeviceId.get(this)
 
-        player = ExoPlayer.Builder(this).build()
-
-        player!!.addListener(object : Player.Listener {
+        val exo = ExoPlayer.Builder(this).build()
+        exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                error.printStackTrace()
+                Log.e(TAG, "Playback error", error)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) {
+                    onVideoPlay()
+                } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                    onVideoPaused()
+                }
             }
         })
+        playerView.player = exo
+        player = exo
 
-        // Attach player to the view
-        playerView?.player = player
+        SmartLib.getInstance().init(applicationContext, "", "", URL(channels[0].stream).host)
 
-        initSmartLib(inputUrl)
-        loadStream(inputUrl)
-
-        val creativeUrl = b.getString("creativeUrl")
-        if (creativeUrl == null) {
-            findViewById<View>(R.id.buttonStartCreative).visibility = View.GONE
-        } else {
-            findViewById<View>(R.id.buttonStartCreative).setOnClickListener {
-                startCreative()
-            }
-        }
+        tune(intent.getIntExtra(EXTRA_CHANNEL_INDEX, 0).coerceIn(0, channels.size - 1))
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        simidControllers.forEach { (key, controller) ->  controller.reset() }
-        simidControllers.clear()
+        handler.removeCallbacksAndMessages(null)
+        sessionExecutor.shutdownNow()
+        generation++
+        resetAds()
+        session?.stopStreamingSession()
+        session = null
+        player?.release()
+        player = null
+        SmartLib.getInstance().release()
+    }
+
+    // ---- Keys ------------------------------------------------------------
+
+    // Channel and playback keys are taken before the view hierarchy, so they also work while a creative has the focus
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val key = event.keyCode
+            when {
+                key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_PAGE_UP -> { zap(1); return true }
+                key == KeyEvent.KEYCODE_CHANNEL_DOWN || key == KeyEvent.KEYCODE_PAGE_DOWN -> { zap(-1); return true }
+                key in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> { onDigit(key - KeyEvent.KEYCODE_0); return true }
+                key in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> { onDigit(key - KeyEvent.KEYCODE_NUMPAD_0); return true }
+                key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayback(); return true }
+                key == KeyEvent.KEYCODE_MEDIA_PLAY -> { player?.play(); return true }
+                key == KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // OK pauses/resumes, unless a pause ad is shown: the creative has the focus then and handles it
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            togglePlayback()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun togglePlayback() {
+        val p = player ?: return
+        if (p.playWhenReady) p.pause() else p.play()
+    }
+
+    private fun zap(offset: Int) {
+        cancelDigitEntry()
+        tune((channelIndex + offset + channels.size) % channels.size)
+    }
+
+    private fun onDigit(digit: Int) {
+        digits += digit
+        digitEntry.text = digits
+        digitEntry.visibility = View.VISIBLE
+        handler.removeCallbacks(commitDigits)
+        val number = digits.toInt()
+        val complete = digits.length >= channels.maxOf { it.number.length } || number * 10 > channels.maxOf { it.number.toInt() }
+        if (complete) commitDigitEntry() else handler.postDelayed(commitDigits, DIGIT_ENTRY_TIMEOUT_MS)
+    }
+
+    private fun commitDigitEntry() {
+        val number = digits.toIntOrNull()
+        cancelDigitEntry()
+        val index = channels.indexOfFirst { it.number.toIntOrNull() == number }
+        if (index >= 0) tune(index)
+    }
+
+    private fun cancelDigitEntry() {
+        handler.removeCallbacks(commitDigits)
+        digits = ""
+        digitEntry.visibility = View.GONE
+    }
+
+    // ---- Tuning ----------------------------------------------------------
+
+    @OptIn(UnstableApi::class)
+    private fun tune(index: Int) {
+        if (index == channelIndex) return
+        channelIndex = index
+        val channel = channels[index]
+        val gen = ++generation
+        val tuneTime = SystemClock.elapsedRealtime()
+        Log.d(TAG, "Tune ${channel.number} ${channel.name}")
+
+        showZapAnimation(channel)
+
+        // Tear down the previous channel: ads, session, playback
+        resetAds()
+        resetPlayerSize()
         player?.stop()
-        SmartLib.getInstance().release();
+        session?.stopStreamingSession()
+
+        val sSession = SmartLib.getInstance().createStreamingSession()
+        session = sSession
+        val adapter = SimidControllerAdapter()
+        simidControllerAdapter = adapter
+        sSession.activateAdvertising()
+        // Trackers are sent explicitly when the creative is shown (see showSimidWebView)
+        sSession.setOption(StreamingSessionOptions.AD_TRACKERS_NON_LINEAR_AUTO_SEND, false)
+        sSession.setAdEventsListener(adEventsListener(gen, sSession))
+        sSession.attachPlayer(player!!)
+        sSession.attachSimidController(adapter)
+
+        val url = URL(channel.stream)
+        val baseUrl = "${url.protocol}://${url.authority}${url.path}"
+        sSession.setAdParameter("preroll", "0")
+        sSession.setAdParameter("entity", deviceId)
+        url.query?.split("&")?.filter { it.isNotEmpty() }?.forEach {
+            val kv = it.split("=", limit = 2)
+            sSession.setAdParameter(kv[0], kv.getOrElse(1) { "" })
+        }
+
+        sessionExecutor.execute {
+            val result = try { sSession.getURL(baseUrl) } catch (e: Exception) { Log.e(TAG, "getURL failed", e); null }
+            runOnUiThread {
+                if (gen != generation) return@runOnUiThread
+                val streamUrl = if (result != null && !result.isError) result.url else channel.stream
+                play(streamUrl)
+                scheduleZapAd(gen, sSession, tuneTime)
+            }
+        }
     }
 
     @OptIn(UnstableApi::class)
-    private fun loadStream(url: String) {
-        val result = session!!.getURL(url)
-
-        val streamUrl = if (result != null && !result.isError) result.url else url
-
-        player?.let { sPlayer ->
-
-            val item = MediaItem.Builder()
-                .setUri(streamUrl.toUri())
-                .build()
-
-            // Create the source
-            val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(this)
-            val source: MediaSource = if (streamUrl.contains("m3u8")) {
-                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(item)
-            } else {
-                DashMediaSource.Factory(dataSourceFactory).createMediaSource(item)
-            }
-
-            sPlayer.setMediaSource(source)
-            sPlayer.prepare()
-            sPlayer.playWhenReady = true
+    private fun play(streamUrl: String) {
+        val p = player ?: return
+        val item = MediaItem.Builder().setUri(streamUrl.toUri()).build()
+        val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(this)
+        val source: MediaSource = if (streamUrl.contains("m3u8")) {
+            HlsMediaSource.Factory(dataSourceFactory).createMediaSource(item)
+        } else {
+            DashMediaSource.Factory(dataSourceFactory).createMediaSource(item)
         }
+        p.setMediaSource(source)
+        p.prepare()
+        p.playWhenReady = true
     }
 
-    private fun startCreative() {
-        val b = intent.extras
-        val creativeUrl = b?.getString("creativeUrl") ?: return
-        val creativeAdParams = b.getString("creativeAdParams") ?: ""
-        val creativeClickThruUrl = b.getString("creativeClickThruUrl") ?: ""
-        val creativeDuration = b.getInt("creativeDuration")
-        loadSimid("input-creative", creativeUrl, creativeAdParams, creativeClickThruUrl, creativeDuration.toFloat(), true)
+    private fun resetPlayerSize() {
+        (playerView.tag as? ValueAnimator)?.cancel()
+        playerView.tag = null
+        (playerView.layoutParams as FrameLayout.LayoutParams).apply {
+            leftMargin = 0; topMargin = 0; width = ViewGroup.LayoutParams.MATCH_PARENT; height = ViewGroup.LayoutParams.MATCH_PARENT
+        }
+        playerView.requestLayout()
     }
 
-    private fun initSmartLib(url: String) {
-        val domain = URL(url).host
+    private fun showZapAnimation(channel: Channel) {
+        // Brief blackout that fades out, and the channel banner sliding in
+        zapDim.animate().cancel()
+        zapDim.alpha = 1f
+        zapDim.animate().alpha(0f).setStartDelay(150).setDuration(600).start()
 
-        SmartLib.getInstance().init(this, "", "", domain);
-
-        session = SmartLib.getInstance().createStreamingSession()
-        session?.let { sSession ->
-            sSession.activateAdvertising()
-
-            sSession.setAdEventsListener(object : AdManager.AdEventsListener {
-                override fun onPrepareAdBreak(adBreak: AdBreakData) {
-                    Log.d(TAG, "onPrepareAdBreak: ${adBreak.id}")
-                }
-
-                override fun onAdBreakBegin(adBreakData: AdBreakData) {
-                    Log.d(TAG, "onAdBreakBegin: ${adBreakData.id} ${adBreakData.startPosition} ${adBreakData.duration} ${adBreakData.ads.size}")
-                }
-
-                override fun onPrepareAd(adData: AdData, adBreakData: AdBreakData) {
-                    Log.d(TAG, "onAdPrepare: ${adData.adId}")
-
-                    adDatas[adData.adId] = adData
-                    if (adData.nonLinearIframeResources.isNotEmpty()) {
-                        val iframeResource = adData.nonLinearIframeResources[0]
-                        loadSimid(adData.adId, iframeResource.url, iframeResource.parameters, iframeResource.clickURL, (adData.duration.toFloat() / 1000.0F))
-                    }
-                }
-
-                override fun onAdBegin(adData: AdData, adBreakData: AdBreakData) {
-                    Log.d(TAG, "onAdBegin: ${adData.adId} ${adData.startPosition} ${adData.duration} ${adData.index}/${adBreakData.ads.size}")
-
-                    val simidController = simidControllers[adData.adId]
-                    if (simidController != null) {
-                        runOnUiThread {
-                            simidController.start()
-                        }
-                    }
-                }
-
-                override fun onAdSkippable(adData: AdData, adBreakData: AdBreakData, adSkippablePosition: Long, adEndPosition: Long, adBreakEndPosition: Long) {
-                    Log.d(TAG, "onAdSkippable: $adSkippablePosition $adEndPosition $adBreakEndPosition")
-                }
-
-                override fun onAdEnd(adData: AdData, adBreakData: AdBreakData) {
-                    Log.d(TAG, "onAdEnd: ${adData.adId}")
-                    // Must run on the UI thread, and in particular after any pending
-                    // onPrepareAd/onAdBegin runnables for this same adId that were already
-                    // queued via runOnUiThread below. Ad event callbacks can be invoked off
-                    // the UI thread, and onPrepareAd/onAdBegin defer their work via
-                    // runOnUiThread; if onAdEnd ran immediately on that calling thread
-                    // instead, it could execute before those queued runnables, find no
-                    // controller yet in simidControllers, and no-op — leaving a SIMID WebView
-                    // that gets created and shown moments later with nothing left to ever
-                    // tear it down.
-                    runOnUiThread {
-                        val simidController = simidControllers[adData.adId]
-                        if (simidController != null) {
-                            simidController.reset()
-                            simidControllers.remove(adData.adId)
-                            removeWebView(adData.adId)
-                        }
-                        adDatas.remove(adData.adId)
-                    }
-                }
-
-                override fun onAdBreakEnd(adBreakData: AdBreakData) {
-                    Log.d(TAG, "onAdBreakEnd: ${adBreakData.id}")
-                }
-            })
-
-            simidControllerAdapter = SimidControllerAdapter()
-
-            sSession.attachPlayer(player!!)
-
-            // Attach SimidController adapter to the session
-            sSession.attachSimidController(simidControllerAdapter)
-        }
+        bannerLogo.setImageResource(channel.logo)
+        bannerNumber.text = channel.number
+        bannerName.text = channel.name
+        handler.removeCallbacks(hideBanner)
+        banner.animate().cancel()
+        banner.alpha = 0f
+        banner.translationX = -80f * resources.displayMetrics.density
+        banner.animate().alpha(1f).translationX(0f).setDuration(350).start()
+        handler.postDelayed(hideBanner, BANNER_HOLD_MS)
     }
 
-    private fun loadSimid(adId: String, creativeUri: String, adParameters: String, clickThruUrl: String?, duration: Float, autoStart: Boolean = false) {
+    // ---- Out-of-band ads: on zap -----------------------------------------
 
-        if (playerContainer == null) {
-            return
-        }
-
-        // Consider player container dimensions as initial creative dimensions
-        val playerDimensions: Dimensions = Dimensions(playerContainer!!.left, playerContainer!!.top, playerContainer!!.width, playerContainer!!.height)
-
-        Log.d(TAG, "Load SIMID: ${playerDimensions.toString()} $creativeUri $duration")
-
-        val creativeData = CreativeData(adParameters, clickThruUrl)
-        val simidController = SimidController(this, applicationContext, playerDimensions, playerDimensions, creativeUri, creativeData, duration)
-
-        simidController.let { controller ->
-            controller.onMessageReceived { message -> simidControllerAdapter?.onMessageReceived(message) }
-            controller.onMessageSent { message -> simidControllerAdapter?.onMessageSent(message) }
-
-            controller.onAddSimid { webView -> addSimidWebView(adId, webView) }
-            controller.onShowSimid { show -> showSimidWebView(adId, show) }
-            controller.onResizeSimid { dimensions -> resizeSimid(adId, dimensions) }
-            controller.onResizePlayer { dimensions -> resizePlayer(dimensions) }
-            controller.onGetMediaState { getMediaState() }
-            controller.onPauseMedia { pauseMedia() }
-            controller.onPlayMedia { playMedia() }
-            controller.onOpenPage { uri -> openPage(uri) }
-            controller.onComplete { skipped -> completeAd(adId, skipped) }
-            controller.onError { messageType, errorCode, errorMessage -> onError(messageType, errorCode, errorMessage) }
-            Log.d(TAG, "Load SIMID controller v${controller.getVersion()} and creative from $creativeUri")
-
-            simidControllers[adId] = controller
-
-            runOnUiThread {
-                Log.d(TAG, "Load SIMID controller v${controller.getVersion()} and creative from $creativeUri")
-                controller.load(autoStart)
+    private fun scheduleZapAd(gen: Int, sSession: StreamingSession, tuneTime: Long) {
+        val remaining = (ZAP_AD_DELAY_MS - (SystemClock.elapsedRealtime() - tuneTime)).coerceAtLeast(0)
+        val request = Runnable {
+            zapAdRequest = null
+            if (gen != generation || session !== sSession) return@Runnable
+            Log.d(TAG, "requestOutOfBandAds('on-zap')")
+            try {
+                sSession.requestOutOfBandAds("on-zap", ZAP_AD_DURATION_S, true, hashMapOf("ooba-tag" to ZAP_AD_TAG))
+            } catch (e: Exception) {
+                Log.e(TAG, "requestOutOfBandAds('on-zap') failed: ${e.cause?.message ?: e.message}")
             }
         }
+        zapAdRequest = request
+        handler.postDelayed(request, remaining)
+    }
+
+    private fun endZapAd() {
+        zapAdEnd?.let { handler.removeCallbacks(it) }
+        zapAdEnd = null
+        val adBreak = activeZapAdBreak ?: return
+        activeZapAdBreak = null
+        session?.endOutOfBandAdBreak(adBreak.id)
+    }
+
+    // ---- Out-of-band ads: on pause ---------------------------------------
+
+    private fun onVideoPaused() {
+        if (session == null || activePauseAdBreak != null || player?.playbackState == Player.STATE_ENDED) return
+        cancelPauseAdRequest()
+        val gen = generation
+        Log.d(TAG, "Video paused: requesting the pause ad in ${PAUSE_AD_DELAY_MS / 1000.0}s")
+        pauseAdRequest = Runnable { requestPauseAd(gen) }.also { handler.postDelayed(it, PAUSE_AD_DELAY_MS) }
+    }
+
+    private fun requestPauseAd(gen: Int) {
+        pauseAdRequest = null
+        val sSession = session
+        if (sSession == null || gen != generation || player?.playWhenReady == true) return
+        Log.d(TAG, "requestOutOfBandAds('pause')")
+        try {
+            sSession.requestOutOfBandAds("pause", 0f, true, HashMap())
+        } catch (e: Exception) {
+            Log.e(TAG, "requestOutOfBandAds('pause') failed: ${e.cause?.message ?: e.message}")
+        }
+    }
+
+    private fun onVideoPlay() {
+        cancelPauseAdRequest()
+        endPauseAd()
+    }
+
+    private fun cancelPauseAdRequest() {
+        pauseAdRequest?.let { handler.removeCallbacks(it) }
+        pauseAdRequest = null
+    }
+
+    private fun endPauseAd() {
+        val adBreak = activePauseAdBreak ?: return
+        Log.d(TAG, "Pause ad dismissed: endOutOfBandAdBreak")
+        activePauseAdBreak = null
+        session?.endOutOfBandAdBreak(adBreak.id)
+        dismissOnBack.isEnabled = false
+        playerView.requestFocus()
+    }
+
+    // ---- Ads and SIMID ---------------------------------------------------
+
+    private fun resetAds() {
+        zapAdRequest?.let { handler.removeCallbacks(it) }
+        zapAdRequest = null
+        zapAdEnd?.let { handler.removeCallbacks(it) }
+        zapAdEnd = null
+        activeZapAdBreak = null
+        cancelPauseAdRequest()
+        activePauseAdBreak = null
+        dismissOnBack.isEnabled = false
+        simidControllers.values.forEach { it.reset() }
+        simidControllers.clear()
+        simidWebViews.values.forEach { playerContainer.removeView(it) }
+        simidWebViews.clear()
+    }
+
+    private fun adEventsListener(gen: Int, sSession: StreamingSession) = object : AdManager.AdEventsListener {
+        // Ad event callbacks can be invoked off the UI thread: everything is handled there, in order,
+        // and dropped when the channel changed in the meantime
+        private fun ui(action: () -> Unit) = runOnUiThread { if (gen == generation && session === sSession) action() }
+
+        override fun onPrepareAdBreak(adBreak: AdBreakData) {
+            Log.d(TAG, "onPrepareAdBreak: ${adBreak.id}")
+        }
+
+        override fun onAdBreakBegin(adBreakData: AdBreakData) = ui {
+            val name = adBreakData.ooba?.name
+            Log.d(TAG, "onAdBreakBegin: ${adBreakData.id} $name")
+            if (name == "pause") {
+                activePauseAdBreak = adBreakData
+                dismissOnBack.isEnabled = true
+            } else if (name == "on-zap" || name == "zap") {
+                activeZapAdBreak = adBreakData
+                zapAdEnd?.let { handler.removeCallbacks(it) }
+                zapAdEnd = Runnable { zapAdEnd = null; endZapAd() }.also { handler.postDelayed(it, (ZAP_AD_DURATION_S * 1000).toLong()) }
+            }
+        }
+
+        override fun onPrepareAd(adData: AdData, adBreakData: AdBreakData) = ui {
+            Log.d(TAG, "onAdPrepare: ${adData.adId}")
+            if (adData.nonLinearIframeResources.isNotEmpty()) {
+                val resource = adData.nonLinearIframeResources[0]
+                loadSimid(adData.adId, resource.url, resource.parameters, resource.clickURL, adData.duration.toFloat() / 1000.0F)
+            }
+        }
+
+        override fun onAdBegin(adData: AdData, adBreakData: AdBreakData) = ui {
+            Log.d(TAG, "onAdBegin: ${adData.adId} ${adData.duration}")
+            simidControllers[adData.adId]?.start()
+        }
+
+        override fun onAdSkippable(adData: AdData, adBreakData: AdBreakData, adSkippablePosition: Long, adEndPosition: Long, adBreakEndPosition: Long) {
+            Log.d(TAG, "onAdSkippable: $adSkippablePosition $adEndPosition $adBreakEndPosition")
+        }
+
+        override fun onAdEnd(adData: AdData, adBreakData: AdBreakData) = ui {
+            Log.d(TAG, "onAdEnd: ${adData.adId}")
+            simidControllers.remove(adData.adId)?.reset()
+            simidWebViews.remove(adData.adId)?.let { playerContainer.removeView(it) }
+        }
+
+        override fun onAdBreakEnd(adBreakData: AdBreakData) = ui {
+            Log.d(TAG, "onAdBreakEnd: ${adBreakData.id}")
+            if (activePauseAdBreak?.id == adBreakData.id) {
+                activePauseAdBreak = null
+                dismissOnBack.isEnabled = false
+            }
+            if (activeZapAdBreak?.id == adBreakData.id) {
+                zapAdEnd?.let { handler.removeCallbacks(it) }
+                zapAdEnd = null
+                activeZapAdBreak = null
+            }
+        }
+    }
+
+    private fun loadSimid(adId: String, creativeUri: String, adParameters: String, clickThruUrl: String?, duration: Float) {
+        // The full-screen player container is the initial creative area. The WebView lays out in dp, and so does the creative
+        val density = resources.displayMetrics.density
+        val playerDimensions = Dimensions(0, 0, (playerContainer.width / density).toInt(), (playerContainer.height / density).toInt())
+        Log.d(TAG, "Load SIMID: $creativeUri $duration")
+
+        val controller = SimidController(this, applicationContext, playerDimensions, playerDimensions, creativeUri, CreativeData(adParameters, clickThruUrl), duration)
+        controller.onMessageReceived { message -> simidControllerAdapter?.onMessageReceived(message) }
+        controller.onMessageSent { message -> simidControllerAdapter?.onMessageSent(message) }
+        controller.onAddSimid { webView -> addSimidWebView(adId, webView) }
+        controller.onShowSimid { show -> showSimidWebView(adId, show) }
+        controller.onResizeSimid { dimensions -> resizeSimid(adId, dimensions) }
+        controller.onResizePlayer { dimensions -> resizePlayer(dimensions) }
+        controller.onGetMediaState { getMediaState() }
+        controller.onPauseMedia { runOnUiThread { player?.pause() }; true }
+        controller.onPlayMedia { runOnUiThread { player?.play() }; true }
+        controller.onOpenPage { uri -> Log.d(TAG, "Open page: $uri (not supported on TV, ignored)") }
+        controller.onComplete { skipped -> runOnUiThread { completeAd(adId, skipped) } }
+        controller.onError { messageType, errorCode, errorMessage -> Log.e(TAG, "SIMID error: $messageType $errorCode $errorMessage") }
+
+        simidControllers[adId] = controller
+        controller.load(false)
     }
 
     private fun getMediaState(): MediaState {
+        val p = player
         return MediaState(
             "",
-            player?.currentPosition!!.toFloat() / 1000.0F,
-            player?.duration!!.toFloat() / 1000.0F,
+            (p?.currentPosition ?: 0L).toFloat() / 1000.0F,
+            (p?.duration ?: 0L).toFloat() / 1000.0F,
             false,
-            player?.isDeviceMuted,
-            player?.isPlaying == false,
-            player?.volume,
+            p?.isDeviceMuted,
+            p?.playWhenReady == false,
+            p?.volume,
             true
         )
     }
 
     private fun addSimidWebView(adId: String, webView: WebView): Boolean {
         simidWebViews[adId] = webView
-        playerContainer?.addView(webView)
+        playerContainer.addView(webView)
         return true
     }
 
-    private fun removeWebView(adId: String) {
-        val webView = simidWebViews[adId]
-        webView?.let {
-            runOnUiThread {
-                playerContainer?.removeView(webView)
-            }
-        }
-    }
-
     private fun showSimidWebView(adId: String, show: Boolean) {
-        val webView = simidWebViews[adId]
-        webView?.let {
-            runOnUiThread {
-                webView.visibility = if (show) View.VISIBLE else View.GONE
+        val webView = simidWebViews[adId] ?: return
+        runOnUiThread {
+            webView.visibility = if (show) View.VISIBLE else View.GONE
+            if (show) {
+                if (activePauseAdBreak != null) {
+                    // Pause ad creatives handle keys themselves (resume, discard...): they need the focus
+                    webView.isFocusable = true
+                    webView.requestFocus()
+                }
+                session?.sendTracker("impression", adId)
+                session?.sendTracker("creativeView", adId)
             }
         }
     }
 
     private fun resizeSimid(adId: String, dimensions: Dimensions): Boolean {
-        Log.d(TAG, "Resize SIMID: ${dimensions.toString()}")
-
         val webView = simidWebViews[adId] ?: return false
-
-        // Check if requested SIMID dimensions is not outside original player dimensions
-        val playerRect = Rect(playerContainer!!.left, playerContainer!!.top, playerContainer!!.width, playerContainer!!.height)
-        val widthFits = dimensions.x + dimensions.width <= playerRect.width()
-        val heightFits = dimensions.y + dimensions.height <= playerRect.height()
-        if (!widthFits || !heightFits) {
-            return false;
-        }
-
-        resizeView(webView, dimensions, false)
-        return true
-    }
-
-    private fun resizePlayer(dimensions: Dimensions): Boolean {
-        Log.d(TAG, "Resize player: ${dimensions.toString()}")
-        val playerView = playerView ?: return false
-        resizeView(playerView, dimensions, useAnimations)
-        return true
-    }
-
-    private fun resizeView(view: View, dimensions: Dimensions, animate: Boolean) {
+        val density = resources.displayMetrics.density
+        val x = (dimensions.x * density).toInt()
+        val y = (dimensions.y * density).toInt()
+        val w = (dimensions.width * density).toInt()
+        val h = (dimensions.height * density).toInt()
+        if (x + w > playerContainer.width + 1 || y + h > playerContainer.height + 1) return false
         runOnUiThread {
-            if (!animate) {
-                // Instant resize without animation
-                (view.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                    leftMargin = dimensions.x
-                    topMargin = dimensions.y
-                    width = dimensions.width
-                    height = dimensions.height
-                }
-                view.requestLayout()
-            } else {
-                // Animated resize
-                val from = Rect(view.left, view.top, view.width, view.height)
+            (webView.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                leftMargin = x
+                topMargin = y
+                width = w
+                height = h
+            }
+            webView.requestLayout()
+        }
+        return true
+    }
 
-                ValueAnimator.ofFloat(0f, 1f).apply {
-                    this.duration = ANIMATION_DURATION_MS
-                    this.interpolator = AccelerateDecelerateInterpolator()
-                    addUpdateListener { va ->
-                        val f = va.animatedFraction
-                        (view.layoutParams as ViewGroup.MarginLayoutParams).apply {
-                            leftMargin = (from.left + (dimensions.x - from.left) * f).toInt()
-                            topMargin = (from.top + (dimensions.y - from.top) * f).toInt()
-                            width = (from.width() + (dimensions.width - from.width()) * f).toInt()
-                            height = (from.height() + (dimensions.height - from.height()) * f).toInt()
-                        }
-                        view.requestLayout()
-                    }
-                }.start()
+    // Squeeze-back: the creative asks for the video to shrink to a rectangle (in dp), and later to go back to full screen
+    private fun resizePlayer(dimensions: Dimensions): Boolean {
+        Log.d(TAG, "Resize player: ${dimensions.x},${dimensions.y} ${dimensions.width}x${dimensions.height}")
+        val density = resources.displayMetrics.density
+        val toX = (dimensions.x * density).toInt()
+        val toY = (dimensions.y * density).toInt()
+        val toW = (dimensions.width * density).toInt()
+        val toH = (dimensions.height * density).toInt()
+        runOnUiThread {
+            val lp = playerView.layoutParams as FrameLayout.LayoutParams
+            val fromX = lp.leftMargin
+            val fromY = lp.topMargin
+            val fromW = if (lp.width > 0) lp.width else playerContainer.width
+            val fromH = if (lp.height > 0) lp.height else playerContainer.height
+            playerView.tag?.let { (it as ValueAnimator).cancel() }
+            playerView.tag = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = RESIZE_ANIMATION_MS
+                interpolator = AccelerateDecelerateInterpolator()
+                addUpdateListener { va ->
+                    val f = va.animatedFraction
+                    lp.leftMargin = (fromX + (toX - fromX) * f).toInt()
+                    lp.topMargin = (fromY + (toY - fromY) * f).toInt()
+                    lp.width = (fromW + (toW - fromW) * f).toInt()
+                    lp.height = (fromH + (toH - fromH) * f).toInt()
+                    playerView.layoutParams = lp
+                }
+                start()
             }
         }
-    }
-
-    private fun pauseMedia(): Boolean {
-        Log.d(TAG, "Pause media")
-        runOnUiThread {
-            player?.pause()
-        }
         return true
-    }
-
-    private fun playMedia(): Boolean {
-        Log.d(TAG, "Play media")
-        runOnUiThread {
-            player?.play()
-        }
-        return true
-    }
-
-    private fun openPage(uri: String) {
-        Log.d(TAG, "Open page: $uri")
-
-        val intent = Intent(Intent.ACTION_VIEW, uri.toUri())
-        startActivity(intent)
     }
 
     private fun completeAd(adId: String, skipped: Boolean) {
         Log.d(TAG, "Complete ad $adId, skipped: $skipped")
-        val adData = adDatas[adId]
-        if (skipped && adData != null) {
-            skipCurrentAd(adData)
-        }
-    }
-
-    private fun onError(messageType: String, errorCode: Int, errorMessage: String) {
-        Log.e(TAG, "Error: message=$messageType errorCode=$errorCode errorMessage=$errorMessage")
-    }
-
-    private fun skipCurrentAd(adData: AdData) {
-        runOnUiThread {
-            player!!.seekTo(adData.startPosition + adData.duration)
-        }
+        // Skipping a pause ad means the viewer discarded it: close the break but stay paused
+        if (skipped && activePauseAdBreak != null) endPauseAd()
     }
 }

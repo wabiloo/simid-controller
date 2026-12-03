@@ -1,4 +1,7 @@
 <resources>
-    <string name="app_name">SIMID Demo Application</string>
-    <string name="button_load">LOAD TEST STREAM</string>
+    <string name="app_name">broadpeak.io Zapping</string>
+    <string name="title">broadpeak.io</string>
+    <string name="subtitle">New Ad Formats · Squeeze-back on channel change</string>
+    <string name="device_id">Device ID %1$s</string>
+    <string name="reset_device_id">Reset</string>
 </resources>
