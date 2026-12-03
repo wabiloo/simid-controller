@@ -62,6 +62,9 @@ class PlayerActivity : AppCompatActivity() {
         private const val ZAP_AD_DURATION_S = 30f
         private const val ZAP_AD_TAG = "nonlinear-pairing"
         private const val PAUSE_AD_DELAY_MS = 3000L
+        // SmartLib ends an out-of-band break that begins before its first position update (see nudgeAdTracking)
+        private const val AD_TRACKING_NUDGE_BEFORE_MS = 500L
+        private const val AD_TRACKING_NUDGE_MS = 150L
 
         private const val DIGIT_ENTRY_TIMEOUT_MS = 1500L
         private const val WHEEL_HOLD_MS = 2200L
@@ -91,6 +94,9 @@ class PlayerActivity : AppCompatActivity() {
     private var zapAdRequest: Runnable? = null
     private var zapAdEnd: Runnable? = null
     private var activeZapAdBreak: AdBreakData? = null
+
+    private var adTrackingNudge: Runnable? = null
+    private var nudging = false
 
     private var pauseAdRequest: Runnable? = null
     private var activePauseAdBreak: AdBreakData? = null
@@ -138,7 +144,7 @@ class PlayerActivity : AppCompatActivity() {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady) {
                     onVideoPlay()
-                } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && !nudging) {
                     onVideoPaused()
                 }
             }
@@ -334,6 +340,27 @@ class PlayerActivity : AppCompatActivity() {
         }
         zapAdRequest = request
         handler.postDelayed(request, remaining)
+        if (remaining > AD_TRACKING_NUDGE_BEFORE_MS) {
+            val nudge = Runnable { adTrackingNudge = null; nudgeAdTracking(gen, sSession) }
+            adTrackingNudge = nudge
+            handler.postDelayed(nudge, remaining - AD_TRACKING_NUDGE_BEFORE_MS)
+        }
+    }
+
+    // SmartLib only processes its first ad-tracking file at the next player position event (pause, buffering...),
+    // replaying the positions since tuning. An out-of-band break that began before that is ended by the replay, since
+    // those positions precede the break: an on-zap ad lasted ~2s instead of 30s. A very short pause/play, before the
+    // ad is requested, makes SmartLib do that replay while no break is active.
+    private fun nudgeAdTracking(gen: Int, sSession: StreamingSession) {
+        val p = player ?: return
+        if (gen != generation || session !== sSession || !p.playWhenReady) return
+        Log.d(TAG, "Nudging SmartLib ad tracking (short pause)")
+        nudging = true
+        p.pause()
+        handler.postDelayed({
+            nudging = false
+            if (gen == generation && player?.playWhenReady == false) player?.play()
+        }, AD_TRACKING_NUDGE_MS)
     }
 
     private fun endZapAd() {
@@ -392,6 +419,9 @@ class PlayerActivity : AppCompatActivity() {
         zapAdRequest = null
         zapAdEnd?.let { handler.removeCallbacks(it) }
         zapAdEnd = null
+        adTrackingNudge?.let { handler.removeCallbacks(it) }
+        adTrackingNudge = null
+        nudging = false
         activeZapAdBreak = null
         cancelPauseAdRequest()
         activePauseAdBreak = null
