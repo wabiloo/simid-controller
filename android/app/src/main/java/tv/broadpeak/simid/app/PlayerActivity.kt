@@ -64,6 +64,7 @@ class PlayerActivity : AppCompatActivity() {
         private const val ZAP_AD_DURATION_S = 30f
         private const val ZAP_AD_TAG = "nonlinear-pairing"
         private const val PAUSE_AD_DELAY_MS = 3000L
+        private const val PAUSE_AD_TAG = "pause-games-random"
         // SmartLib ends an out-of-band break that begins before its first position update (see nudgeAdTracking)
         private const val AD_TRACKING_NUDGE_BEFORE_MS = 500L
         private const val AD_TRACKING_NUDGE_MS = 150L
@@ -399,7 +400,7 @@ class PlayerActivity : AppCompatActivity() {
         if (sSession == null || gen != generation || player?.playWhenReady == true) return
         Log.d(TAG, "requestOutOfBandAds('pause')")
         try {
-            sSession.requestOutOfBandAds("pause", 0f, true, HashMap())
+            sSession.requestOutOfBandAds("pause", 0f, true, hashMapOf("ooba-tag" to PAUSE_AD_TAG))
         } catch (e: Exception) {
             Log.e(TAG, "requestOutOfBandAds('pause') failed: ${e.cause?.message ?: e.message}")
         }
