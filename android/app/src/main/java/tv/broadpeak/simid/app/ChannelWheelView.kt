@@ -33,14 +33,14 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
 
     private val d = resources.displayMetrics.density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE60A1220.toInt() }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF00B5E6.toInt(); strokeWidth = 4 * d }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFF00B5E6.toInt(); strokeWidth = 3 * d }
     private val innerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x3300B5E6; strokeWidth = 2 * d }
     private val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x6600B5E6 }
     private val pointer = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF00B5E6.toInt() }
     private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x3300B5E6 }
     private val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF00B5E6.toInt(); textSize = 40 * d; typeface = Typeface.DEFAULT_BOLD }
-    private val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 26 * d }
+    private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF00B5E6.toInt(); textSize = 30 * d; typeface = Typeface.DEFAULT_BOLD }
+    private val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 18 * d }
     private val src = Rect()
     private val dst = RectF()
 
@@ -76,15 +76,15 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
         val n = channels.size
         if (n == 0) return
         val h = height.toFloat()
-        val radius = h * 1.15f
-        val visible = 430 * d // how much of the wheel shows from the left edge
+        val radius = h * 0.9f
+        val visible = 330 * d // how much of the wheel shows from the left edge
         val cx = visible - radius
         val cy = h / 2
-        val step = 38f // degrees between two channels
+        val step = 30f // degrees between two channels
 
         canvas.drawCircle(cx, cy, radius, fill)
         canvas.drawCircle(cx, cy, radius, ring)
-        canvas.drawCircle(cx, cy, radius - 230 * d, innerRing)
+        canvas.drawCircle(cx, cy, radius - 160 * d, innerRing)
 
         // Tick marks follow the rotation
         val ticksPerStep = 4
@@ -101,7 +101,7 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
         }
 
         // Channels (the wheel is repeated so the neighbours of the first and last channels show up)
-        val itemRadius = radius - 300 * d
+        val itemRadius = radius - 190 * d
         for (i in 0 until n) {
             var delta = (i - position) % n
             if (delta > n / 2f) delta -= n
@@ -112,7 +112,7 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
             val x = cx + (itemRadius * cos(rad)).toFloat()
             val y = cy + (itemRadius * sin(rad)).toFloat()
             val focus = (1f - abs(delta)).coerceIn(0f, 1f)
-            val size = (64 + 56 * focus) * d
+            val size = (46 + 46 * focus) * d
             logoPaint.alpha = (110 + 145 * focus).toInt()
             if (focus > 0f) {
                 halo.alpha = (focus * 60).toInt()
@@ -127,8 +127,8 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
                 val labelX = x + size * 0.7f
                 numberPaint.alpha = (focus * 255).toInt()
                 namePaint.alpha = (focus * 255).toInt()
-                canvas.drawText(channels[i].number, labelX, y + 4 * d, numberPaint)
-                canvas.drawText(channels[i].name, labelX, y + 34 * d, namePaint)
+                canvas.drawText(channels[i].number, labelX, y + 2 * d, numberPaint)
+                canvas.drawText(channels[i].name, labelX, y + 26 * d, namePaint)
             }
         }
 
