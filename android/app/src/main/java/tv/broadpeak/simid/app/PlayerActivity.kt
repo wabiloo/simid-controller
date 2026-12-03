@@ -64,6 +64,18 @@ class PlayerActivity : AppCompatActivity() {
         private const val ZAP_AD_DURATION_S = 30f
         private const val ZAP_AD_TAG = "nonlinear-pairing"
         private const val PAUSE_AD_DELAY_MS = 3000L
+        // The names and key code creatives recognise for Back
+        private val BACK_KEY_SCRIPT = """
+            (function () {
+                var target = document.activeElement || document;
+                var handled = false;
+                ['keydown', 'keyup'].forEach(function (type) {
+                    var e = new KeyboardEvent(type, { key: 'GoBack', code: 'BrowserBack', keyCode: 4, which: 4, bubbles: true, cancelable: true });
+                    if (!target.dispatchEvent(e)) handled = true;
+                });
+                return handled;
+            })()
+        """.trimIndent()
         private const val PAUSE_AD_TAG = "pause-games-random"
         // SmartLib ends an out-of-band break that begins before its first position update (see nudgeAdTracking)
         private const val AD_TRACKING_NUDGE_BEFORE_MS = 500L
@@ -111,10 +123,23 @@ class PlayerActivity : AppCompatActivity() {
     }
     private var deviceId = ""
 
-    // Back dismisses the pause ad (and leaves the video paused); otherwise it leaves the player
+    // While a pause ad is shown, Back goes to the creative, which decides what it means (skip, an exit
+    // confirmation, a step back in its game...). The app only dismisses the ad (the video stays paused) when the
+    // creative did not take the key. Otherwise Back leaves the player.
     private val dismissOnBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            endPauseAd()
+            val adBreak = activePauseAdBreak ?: return
+            val creative = simidWebViews.values.firstOrNull { it.visibility == View.VISIBLE }
+            if (creative == null) {
+                endPauseAd()
+                return
+            }
+            // WebView does not pass the Android Back key to the page: send it as a DOM key event instead.
+            // The script answers true when the creative consumed it (preventDefault)
+            creative.evaluateJavascript(BACK_KEY_SCRIPT) { handled ->
+                Log.d(TAG, "Back sent to the pause creative, handled: $handled")
+                if (handled != "true" && activePauseAdBreak?.id == adBreak.id) endPauseAd()
+            }
         }
     }
 
@@ -510,7 +535,9 @@ class PlayerActivity : AppCompatActivity() {
         val playerDimensions = Dimensions(0, 0, (playerContainer.width / density).toInt(), (playerContainer.height / density).toInt())
         Log.d(TAG, "Load SIMID: $creativeUri $duration")
 
-        val controller = SimidController(this, applicationContext, playerDimensions, playerDimensions, creativeUri, CreativeData(adParameters, clickThruUrl), duration)
+        val controller = SimidController(this, applicationContext, playerDimensions, playerDimensions, creativeUri, CreativeData(adParameters, clickThruUrl), duration,
+            // A pause creative can be discarded by the viewer (Back = skip): it handles that itself
+            adSkippable = activePauseAdBreak != null)
         controller.onMessageReceived { message -> simidControllerAdapter?.onMessageReceived(message) }
         controller.onMessageSent { message -> simidControllerAdapter?.onMessageSent(message) }
         controller.onAddSimid { webView -> addSimidWebView(adId, webView) }
