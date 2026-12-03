@@ -176,8 +176,11 @@ class PlayerActivity : AppCompatActivity() {
 
     // Channel (CH+/CH-, D-pad up/down, digits) and playback keys are taken before the view hierarchy, so they also work while a creative has the focus
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // While a zap creative is shown, the arrows do nothing (a pause creative uses them itself)
-        if (activePauseAdBreak == null && currentFocus is WebView && event.keyCode in DPAD_ARROWS) return true
+        // While a creative has the focus, the arrows are for it alone: no zapping, no native focus search
+        if (currentFocus is WebView && event.keyCode in DPAD_ARROWS) {
+            super.dispatchKeyEvent(event)
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val key = event.keyCode
             when {
@@ -547,32 +550,8 @@ class PlayerActivity : AppCompatActivity() {
                 // Creatives handle keys themselves (OK on their button, resume, discard...): they need the focus
                 webView.isFocusable = true
                 webView.requestFocus()
-                focusCreativeButton(webView)
                 session?.sendTracker("impression", adId)
                 session?.sendTracker("creativeView", adId)
-            }
-        }
-    }
-
-    // The WebView having the focus is not enough for OK to click: a page element must have it too
-    private fun focusCreativeButton(webView: WebView, attempt: Int = 0) {
-        val script = """
-            (function () {
-                var els = Array.from(document.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])'))
-                    .filter(function (e) {
-                        var r = e.getBoundingClientRect();
-                        return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
-                    });
-                if (els.length === 0) return '';
-                els[0].focus();
-                return els[0].id || els[0].tagName;
-            })()
-        """.trimIndent()
-        webView.evaluateJavascript(script) { result ->
-            Log.d(TAG, "Creative focus attempt $attempt: $result")
-            // The creative may build its button after being shown: retry for a moment
-            if (result.trim('"') == "" && attempt < 5 && simidWebViews.containsValue(webView)) {
-                handler.postDelayed({ if (simidWebViews.containsValue(webView)) focusCreativeButton(webView, attempt + 1) }, 400)
             }
         }
     }
