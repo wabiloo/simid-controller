@@ -166,13 +166,17 @@ class PlayerActivity : AppCompatActivity() {
 
     // ---- Keys ------------------------------------------------------------
 
-    // Channel and playback keys are taken before the view hierarchy, so they also work while a creative has the focus
+    // Channel (CH+/CH-, D-pad up/down, digits) and playback keys are taken before the view hierarchy, so they also work while a creative has the focus
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val key = event.keyCode
             when {
                 key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_PAGE_UP -> { zap(1); return true }
                 key == KeyEvent.KEYCODE_CHANNEL_DOWN || key == KeyEvent.KEYCODE_PAGE_DOWN -> { zap(-1); return true }
+                // D-pad up/down zap too, unless a creative (pause ad) has the focus and handles the arrows itself
+                (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) && currentFocus !is WebView -> {
+                    zap(if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1); return true
+                }
                 key in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> { onDigit(key - KeyEvent.KEYCODE_0); return true }
                 key in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> { onDigit(key - KeyEvent.KEYCODE_NUMPAD_0); return true }
                 key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayback(); return true }
