@@ -60,7 +60,7 @@ class PlayerActivity : AppCompatActivity() {
 
         private const val ZAP_AD_DELAY_MS = 3000L
         private const val ZAP_AD_DURATION_S = 30f
-        private const val ZAP_AD_TAG = "atres-smartclip-banner"
+        private const val ZAP_AD_TAG = "nonlinear-pairing"
         private const val PAUSE_AD_DELAY_MS = 3000L
 
         private const val DIGIT_ENTRY_TIMEOUT_MS = 1500L
