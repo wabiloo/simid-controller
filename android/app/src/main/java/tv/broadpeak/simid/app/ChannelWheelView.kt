@@ -10,6 +10,10 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.View
 import android.view.animation.DecelerateInterpolator
@@ -40,7 +44,7 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
     private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x3300B5E6 }
     private val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF00B5E6.toInt(); textSize = 30 * d; typeface = Typeface.DEFAULT_BOLD }
-    private val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 18 * d }
+    private val namePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 18 * d }
     private val src = Rect()
     private val dst = RectF()
 
@@ -124,11 +128,9 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
             canvas.drawBitmap(bmp, src, dst, logoPaint)
 
             if (focus > 0.05f) {
-                val labelX = x + size * 0.7f
                 numberPaint.alpha = (focus * 255).toInt()
                 namePaint.alpha = (focus * 255).toInt()
-                canvas.drawText(channels[i].number, labelX, y + 2 * d, numberPaint)
-                canvas.drawText(channels[i].name, labelX, y + 26 * d, namePaint)
+                drawLabel(canvas, channels[i], x + size * 0.7f, y, cx, cy, radius, focus)
             }
         }
 
@@ -141,5 +143,33 @@ class ChannelWheelView @JvmOverloads constructor(context: Context, attrs: Attrib
             close()
         }
         canvas.drawPath(notch, pointer)
+    }
+
+    // The channel number and name, wrapped on several lines so that the block stays inside the circle,
+    // [LABEL_MARGIN] away from its rim (and from the pointer notch)
+    private fun drawLabel(canvas: Canvas, channel: Channel, left: Float, y: Float, cx: Float, cy: Float, radius: Float, focus: Float) {
+        val margin = LABEL_MARGIN * d
+        val numberHeight = numberPaint.descent() - numberPaint.ascent()
+        fun roomAt(dy: Float): Float = cx + sqrt((radius * radius - dy * dy).coerceAtLeast(0f)) - margin - left
+        fun layoutFor(width: Int) = StaticLayout.Builder.obtain(channel.name, 0, channel.name.length, namePaint, width)
+            .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).setAlignment(Layout.Alignment.ALIGN_NORMAL).build()
+
+        // The circle narrows away from mid-height: size the block for its top and bottom, in two passes
+        var layout = layoutFor(roomAt(abs(y - cy) + 30 * d).toInt().coerceAtLeast((MIN_LABEL_WIDTH * d).toInt()))
+        val half = (numberHeight + layout.height) / 2
+        val width = roomAt(abs(y - cy) + half).toInt().coerceAtLeast((MIN_LABEL_WIDTH * d).toInt())
+        if (width != layout.width) layout = layoutFor(width)
+
+        val top = y - (numberHeight + layout.height) / 2
+        canvas.drawText(channel.number, left, top - numberPaint.ascent(), numberPaint)
+        canvas.save()
+        canvas.translate(left, top + numberHeight)
+        layout.draw(canvas)
+        canvas.restore()
+    }
+
+    private companion object {
+        const val LABEL_MARGIN = 44f // dp
+        const val MIN_LABEL_WIDTH = 60 // dp
     }
 }
