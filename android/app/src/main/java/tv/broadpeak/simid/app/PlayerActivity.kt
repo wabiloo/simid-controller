@@ -12,7 +12,6 @@ import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.webkit.WebView
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
@@ -65,7 +64,7 @@ class PlayerActivity : AppCompatActivity() {
         private const val PAUSE_AD_DELAY_MS = 3000L
 
         private const val DIGIT_ENTRY_TIMEOUT_MS = 1500L
-        private const val BANNER_HOLD_MS = 3000L
+        private const val WHEEL_HOLD_MS = 2200L
         private const val RESIZE_ANIMATION_MS = 300L
     }
 
@@ -75,10 +74,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var playerContainer: ViewGroup
     private lateinit var playerView: PlayerView
     private lateinit var zapDim: View
-    private lateinit var banner: View
-    private lateinit var bannerLogo: ImageView
-    private lateinit var bannerNumber: TextView
-    private lateinit var bannerName: TextView
+    private lateinit var wheel: ChannelWheelView
     private lateinit var digitEntry: TextView
 
     private var player: ExoPlayer? = null
@@ -101,7 +97,9 @@ class PlayerActivity : AppCompatActivity() {
 
     private var digits = ""
     private val commitDigits = Runnable { commitDigitEntry() }
-    private val hideBanner = Runnable { banner.animate().alpha(0f).setDuration(400).start() }
+    private val hideWheel = Runnable {
+        wheel.animate().alpha(0f).translationX(-wheel.width * 0.15f).setDuration(450).start()
+    }
     private var deviceId = ""
 
     // Back dismisses the pause ad (and leaves the video paused); otherwise it leaves the player
@@ -124,13 +122,11 @@ class PlayerActivity : AppCompatActivity() {
         playerContainer = findViewById(R.id.playerContainer)
         playerView = findViewById(R.id.playerView)
         zapDim = findViewById(R.id.zapDim)
-        banner = findViewById(R.id.channelBanner)
-        bannerLogo = findViewById(R.id.bannerLogo)
-        bannerNumber = findViewById(R.id.bannerNumber)
-        bannerName = findViewById(R.id.bannerName)
+        wheel = findViewById(R.id.channelWheel)
         digitEntry = findViewById(R.id.digitEntry)
 
         channels = Channel.load(this)
+        wheel.setChannels(channels)
         deviceId = DeviceId.get(this)
 
         val exo = ExoPlayer.Builder(this).build()
@@ -234,13 +230,14 @@ class PlayerActivity : AppCompatActivity() {
     @OptIn(UnstableApi::class)
     private fun tune(index: Int) {
         if (index == channelIndex) return
+        val previous = channelIndex
         channelIndex = index
         val channel = channels[index]
         val gen = ++generation
         val tuneTime = SystemClock.elapsedRealtime()
         Log.d(TAG, "Tune ${channel.number} ${channel.name}")
 
-        showZapAnimation(channel)
+        showZapAnimation(index, first = previous < 0)
 
         // Tear down the previous channel: ads, session, playback
         resetAds()
@@ -303,21 +300,18 @@ class PlayerActivity : AppCompatActivity() {
         playerView.requestLayout()
     }
 
-    private fun showZapAnimation(channel: Channel) {
-        // Brief blackout that fades out, and the channel banner sliding in
+    private fun showZapAnimation(index: Int, first: Boolean) {
+        // Brief fade through black, and the channel wheel sliding in from the left and rotating to the new channel
         zapDim.animate().cancel()
-        zapDim.alpha = 1f
+        zapDim.alpha = 0.85f
         zapDim.animate().alpha(0f).setStartDelay(150).setDuration(600).start()
 
-        bannerLogo.setImageResource(channel.logo)
-        bannerNumber.text = channel.number
-        bannerName.text = channel.name
-        handler.removeCallbacks(hideBanner)
-        banner.animate().cancel()
-        banner.alpha = 0f
-        banner.translationX = -80f * resources.displayMetrics.density
-        banner.animate().alpha(1f).translationX(0f).setDuration(350).start()
-        handler.postDelayed(hideBanner, BANNER_HOLD_MS)
+        handler.removeCallbacks(hideWheel)
+        wheel.animate().cancel()
+        if (wheel.alpha < 0.05f) wheel.translationX = -wheel.width * 0.15f
+        wheel.animate().alpha(1f).translationX(0f).setDuration(300).start()
+        wheel.spinTo(index, animate = !first)
+        handler.postDelayed(hideWheel, WHEEL_HOLD_MS)
     }
 
     // ---- Out-of-band ads: on zap -----------------------------------------
