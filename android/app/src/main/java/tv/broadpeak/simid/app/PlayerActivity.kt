@@ -58,6 +58,8 @@ class PlayerActivity : AppCompatActivity() {
 
         private const val TAG = "LondonFtag"
 
+        private val DPAD_ARROWS = setOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+
         private const val ZAP_AD_DELAY_MS = 3000L
         private const val ZAP_AD_DURATION_S = 30f
         private const val ZAP_AD_TAG = "nonlinear-pairing"
@@ -174,6 +176,8 @@ class PlayerActivity : AppCompatActivity() {
 
     // Channel (CH+/CH-, D-pad up/down, digits) and playback keys are taken before the view hierarchy, so they also work while a creative has the focus
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // While a zap creative is shown, the arrows do nothing (a pause creative uses them itself)
+        if (activePauseAdBreak == null && currentFocus is WebView && event.keyCode in DPAD_ARROWS) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val key = event.keyCode
             when {
@@ -540,13 +544,35 @@ class PlayerActivity : AppCompatActivity() {
         runOnUiThread {
             webView.visibility = if (show) View.VISIBLE else View.GONE
             if (show) {
-                if (activePauseAdBreak != null) {
-                    // Pause ad creatives handle keys themselves (resume, discard...): they need the focus
-                    webView.isFocusable = true
-                    webView.requestFocus()
-                }
+                // Creatives handle keys themselves (OK on their button, resume, discard...): they need the focus
+                webView.isFocusable = true
+                webView.requestFocus()
+                focusCreativeButton(webView)
                 session?.sendTracker("impression", adId)
                 session?.sendTracker("creativeView", adId)
+            }
+        }
+    }
+
+    // The WebView having the focus is not enough for OK to click: a page element must have it too
+    private fun focusCreativeButton(webView: WebView, attempt: Int = 0) {
+        val script = """
+            (function () {
+                var els = Array.from(document.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])'))
+                    .filter(function (e) {
+                        var r = e.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+                    });
+                if (els.length === 0) return '';
+                els[0].focus();
+                return els[0].id || els[0].tagName;
+            })()
+        """.trimIndent()
+        webView.evaluateJavascript(script) { result ->
+            Log.d(TAG, "Creative focus attempt $attempt: $result")
+            // The creative may build its button after being shown: retry for a moment
+            if (result.trim('"') == "" && attempt < 5 && simidWebViews.containsValue(webView)) {
+                handler.postDelayed({ if (simidWebViews.containsValue(webView)) focusCreativeButton(webView, attempt + 1) }, 400)
             }
         }
     }
