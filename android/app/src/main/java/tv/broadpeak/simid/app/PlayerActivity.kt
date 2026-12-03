@@ -176,10 +176,15 @@ class PlayerActivity : AppCompatActivity() {
 
     // Channel (CH+/CH-, D-pad up/down, digits) and playback keys are taken before the view hierarchy, so they also work while a creative has the focus
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // While a creative has the focus, the arrows are for it alone: no zapping, no native focus search
-        if (currentFocus is WebView && event.keyCode in DPAD_ARROWS) {
-            super.dispatchKeyEvent(event)
-            return true
+        // While a creative is shown, the arrows are for it alone: they go straight to its WebView (which takes the
+        // focus back if it lost it), and never reach the zapping or the native focus search
+        if (event.keyCode in DPAD_ARROWS) {
+            val creative = simidWebViews.values.firstOrNull { it.visibility == View.VISIBLE }
+            if (creative != null) {
+                if (!creative.hasFocus()) creative.requestFocus()
+                creative.dispatchKeyEvent(event)
+                return true
+            }
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val key = event.keyCode
