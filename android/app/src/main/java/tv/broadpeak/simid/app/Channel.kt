@@ -9,7 +9,9 @@ data class Channel(
     val name: String,
     val category: String,
     val logo: Int,
-    val stream: String
+    val stream: String,
+    // Whether an on-zap OOBA request is made when tuning to the channel ("oobaOnZap" in channels.json, default true)
+    val oobaOnZap: Boolean = true
 ) {
     companion object {
         // Channels come from assets/channels.json; "thumbnail" is the name of a drawable
@@ -24,7 +26,8 @@ data class Channel(
                     name = o.getString("name"),
                     category = o.optString("category"),
                     logo = context.resources.getIdentifier(o.getString("thumbnail"), "drawable", context.packageName),
-                    stream = o.getString("stream")
+                    stream = o.getString("stream"),
+                    oobaOnZap = o.optBoolean("oobaOnZap", true)
                 )
             }
         }

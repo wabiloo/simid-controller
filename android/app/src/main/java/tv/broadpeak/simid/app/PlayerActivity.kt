@@ -322,7 +322,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (gen != generation) return@runOnUiThread
                 val streamUrl = if (result != null && !result.isError) result.url else channel.stream
                 play(streamUrl)
-                scheduleZapAd(gen, sSession, tuneTime)
+                if (channel.oobaOnZap) scheduleZapAd(gen, sSession, tuneTime)
             }
         }
     }
